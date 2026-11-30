@@ -532,6 +532,7 @@ describe("free creator one-deal slot", { concurrency: 1 }, () => {
     ]) {
       assert.match(source(file), /freeDealSlot/);
     }
+    assert.match(source("src/app/page.tsx"), /guardPortal(?:<[^>]+>)?\("free deal slot"/);
     assert.match(source("src/components/deal-board.tsx"), /dealSlotReason/);
     assert.match(source("src/components/creator-deal-review.tsx"), /acceptLocked/);
     assert.match(source("src/app/free-actions.ts"), /commissionRequestSlotBlock/);
