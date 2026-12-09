@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import {
   approvalEmails,
@@ -385,10 +385,33 @@ export async function ensureDealDeposit(db: PortalDb, dealId: string) {
   });
 }
 
+/**
+ * Home calls this on every page view. Deals already past filming, and deals that
+ * already have a deposit row, are skipped from one list query and one batched read.
+ * The old loop ran four queries per deal, one after another, for deals that never
+ * get a row (gifted, Net 30, or past filming).
+ */
+async function ensureDepositsForDeals(db: PortalDb, rows: { id: string; workflowStage: string | null }[]) {
+  const open = rows.filter((row) => {
+    const order = getDealStage(row.workflowStage)?.order ?? null;
+    return order != null && order < FILMING_ORDER;
+  });
+  if (open.length === 0) return;
+  const tracked = new Set<string>();
+  for (let i = 0; i < open.length; i += 80) {
+    const part = open.slice(i, i + 80).map((row) => row.id);
+    const found = await db.select({ dealId: dealDeposits.dealId }).from(dealDeposits).where(inArray(dealDeposits.dealId, part));
+    for (const row of found) tracked.add(row.dealId);
+  }
+  for (const row of open) {
+    if (!tracked.has(row.id)) await ensureDealDeposit(db, row.id);
+  }
+}
+
 export async function ensureCreatorDeposits(db: PortalDb, creatorId: string) {
   try {
-    const rows = await db.select({ id: deals.id }).from(deals).where(eq(deals.creatorId, creatorId));
-    for (const row of rows) await ensureDealDeposit(db, row.id);
+    const rows = await db.select({ id: deals.id, workflowStage: deals.workflowStage }).from(deals).where(eq(deals.creatorId, creatorId));
+    await ensureDepositsForDeals(db, rows);
   } catch (error) {
     const { logPortalError } = await import("./portal-error");
     logPortalError("creator deposits", error);
@@ -397,8 +420,8 @@ export async function ensureCreatorDeposits(db: PortalDb, creatorId: string) {
 
 export async function ensureOpenDeposits(db: PortalDb) {
   try {
-    const rows = await db.select({ id: deals.id }).from(deals);
-    for (const row of rows) await ensureDealDeposit(db, row.id);
+    const rows = await db.select({ id: deals.id, workflowStage: deals.workflowStage }).from(deals);
+    await ensureDepositsForDeals(db, rows);
   } catch (error) {
     const { logPortalError } = await import("./portal-error");
     logPortalError("open deposits", error);

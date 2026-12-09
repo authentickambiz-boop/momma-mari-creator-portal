@@ -1659,41 +1659,15 @@ export const creatorFiled1099s = sqliteTable("creator_filed_1099s", {
   createdAt: text("created_at").notNull(),
 });
 
-/** Live bot-office status written by the bot API. The seed stays in code. */
-export const officeWorldStatus = sqliteTable("office_world_status", {
-  id: text("id").primaryKey(),
-  document: text("document").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-/** Commands Kamron queues from the bot office. Bots pick them up with the bot API token. */
-export const officeWorldCommands = sqliteTable("office_world_commands", {
-  id: text("id").primaryKey(),
-  kind: text("kind").notNull(),
-  status: text("status").notNull(),
-  botIds: text("bot_ids").notNull(),
-  office: text("office"),
-  noteId: text("note_id"),
-  todoId: text("todo_id"),
-  decision: text("decision"),
-  topic: text("topic"),
-  body: text("body").notNull(),
-  due: text("due"),
-  impactDollars: integer("impact_dollars"),
-  result: text("result"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-/** Vault balances only. Names and amounts. No bank or card credentials. */
-export const officeWallets = sqliteTable("office_wallets", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  type: text("type").notNull(),
-  balanceCents: integer("balance_cents").notNull(),
-  currency: text("currency").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+/**
+ * Worlds tables stay in D1. Their CREATE statements are still
+ * drizzle/0059_office_world.sql, 0060_office_commands.sql, 0061_office_wallets.sql,
+ * 0063_office_characters.sql, 0064_game_wallets.sql, 0065_game_bank.sql, and
+ * 0066_game_economy.sql. They are not declared here because the app no longer
+ * reads them. Do not generate a migration that drops office_* or game_* until
+ * the owner says those rows can go. 0062_brand_deposits.sql is brand billing
+ * and is unrelated.
+ */
 
 /** Owner choice for a brand: deposit before filming, or Net 30 after a paid-on-time deal. */
 export const brandBillingTerms = sqliteTable("brand_billing_terms", {
@@ -1737,68 +1711,6 @@ export const dealPaymentTiming = sqliteTable("deal_payment_timing", {
   paidOnTime: integer("paid_on_time", { mode: "boolean" }).notNull(),
   daysLate: integer("days_late").notNull(),
   markedBy: text("marked_by").notNull(),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-/** In-game currency wallet. Credits and debits live in game_ledger. */
-export const gameWallets = sqliteTable("game_wallets", {
-  id: text("id").primaryKey(),
-  subjectKind: text("subject_kind").notNull(),
-  subjectId: text("subject_id").notNull(),
-  createdAt: text("created_at").notNull(),
-}, (table) => [uniqueIndex("game_wallets_subject").on(table.subjectKind, table.subjectId)]);
-
-/** Append-only in-game currency entries. Rows are inserted and never revised. */
-export const gameLedger = sqliteTable("game_ledger", {
-  id: text("id").primaryKey(),
-  walletId: text("wallet_id").notNull(),
-  /** wallet is spendable. bank is protected. uncollected waits for a bank visit. */
-  bucket: text("bucket").notNull().default("wallet"),
-  direction: text("direction").notNull(),
-  amountCents: integer("amount_cents").notNull(),
-  reason: text("reason").notNull(),
-  source: text("source").notNull(),
-  sourceId: text("source_id").notNull().default(""),
-  idempotencyKey: text("idempotency_key").notNull(),
-  createdAt: text("created_at").notNull(),
-}, (table) => [uniqueIndex("game_ledger_idempotency").on(table.idempotencyKey)]);
-
-export const gameInventory = sqliteTable("game_inventory", {
-  id: text("id").primaryKey(),
-  walletId: text("wallet_id").notNull(),
-  sku: text("sku").notNull(),
-  acquiredAt: text("acquired_at").notNull(),
-}, (table) => [uniqueIndex("game_inventory_sku").on(table.walletId, table.sku)]);
-
-/** Owner-configurable earn amounts. This is not the ledger. */
-export const gameEarnRates = sqliteTable("game_earn_rates", {
-  earnType: text("earn_type").primaryKey(),
-  amountCents: integer("amount_cents").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-/** Owner-set weekly interest for the in-game bank. One row, not a balance. */
-export const gameInterestRates = sqliteTable("game_interest_rates", {
-  id: text("id").primaryKey(),
-  weeklyBps: integer("weekly_bps").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
-
-/** Last calendar day interest was considered. This is not a balance. */
-export const gameBankMarks = sqliteTable("game_bank_marks", {
-  walletId: text("wallet_id").primaryKey(),
-  accruedThrough: text("accrued_through").notNull(),
-});
-
-/** Versioned Worlds look for a user or a roster bot. No prices are stored. */
-export const officeCharacters = sqliteTable("office_characters", {
-  id: text("id").primaryKey(),
-  subjectKind: text("subject_kind").notNull(),
-  subjectId: text("subject_id").notNull(),
-  version: integer("version").notNull(),
-  document: text("document").notNull(),
-  updatedBy: text("updated_by").notNull(),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });

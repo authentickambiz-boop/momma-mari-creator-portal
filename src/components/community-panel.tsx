@@ -5,7 +5,23 @@ import { usePathname } from "next/navigation";
 import { COMMUNITY_EMOJIS, COMMUNITY_GUIDELINES, privateKinds } from "@/lib/community-shared";
 import { publicBasePath, withBasePath } from "@/lib/format";
 import { isPublicMarketingPath } from "@/lib/public-site";
-import { isBotOfficePath } from "@/lib/worlds/office-path";
+
+/** Storage can throw (Safari with site data blocked, some in-app browsers). The panel works without it. */
+function safeGet(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Not saved. The panel still opens and closes.
+  }
+}
 
 type Message = {
   id: string;
@@ -78,10 +94,10 @@ export function CommunityPanel() {
   stateRef.current = state;
   const pathname = usePathname() ?? "";
   const base = publicBasePath();
-  const publicPage = isPublicMarketingPath(pathname, base) || isBotOfficePath(pathname, base);
+  const publicPage = isPublicMarketingPath(pathname, base);
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("mm-community-panel");
+    const saved = safeGet("mm-community-panel");
     const width = window.innerWidth;
     if (width < 1024) setState(saved === "open" ? "sheet" : "collapsed");
     else if (width < 1280) setState(saved === "open" ? "open" : "collapsed");
@@ -98,10 +114,10 @@ export function CommunityPanel() {
     // The first paint is open, before the width check. Saving that would make
     // the next mount on a phone open the full-screen sheet.
     if (skipPlaceholderSave.current) skipPlaceholderSave.current = false;
-    else if (state !== "sheet") window.localStorage.setItem("mm-community-panel", open ? "open" : "collapsed");
+    else if (state !== "sheet") safeSet("mm-community-panel", open ? "open" : "collapsed");
     if (open && snapshot) {
       const newest = snapshot.messages.reduce((max, message) => (message.createdAt > max ? message.createdAt : max), "");
-      if (newest) window.localStorage.setItem("mm-community-read", newest);
+      if (newest) safeSet("mm-community-read", newest);
     }
   }, [state, snapshot, publicPage]);
 
@@ -195,7 +211,7 @@ export function CommunityPanel() {
   const role = snapshot.me.communityRole;
   const staff = role === "admin" || role === "moderator";
   const messages = snapshot.messages.filter((message) => message.channelId === channelId);
-  const readAt = typeof window === "undefined" ? "" : window.localStorage.getItem("mm-community-read") ?? "";
+  const readAt = typeof window === "undefined" ? "" : safeGet("mm-community-read") ?? "";
   const unread = snapshot.messages.filter((message) => message.createdAt > readAt && !message.mine).length;
   const channel = snapshot.channels.find((item) => item.id === channelId) ?? snapshot.channels[0];
 
