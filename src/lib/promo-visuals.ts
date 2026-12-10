@@ -87,25 +87,24 @@ export async function readProductPageImage(pageUrl: string) {
   }
 }
 
-async function refreshWebsiteImage(db: PortalDb, row: StoredVisual) {
-  if (!row.productPageUrl || !websiteCacheStale(row.websiteCheckedAt)) return row;
-  const imageUrl = await readProductPageImage(row.productPageUrl);
-  const checkedAt = nowIso();
-  await db.update(promoVisuals).set({
-    websiteImageUrl: imageUrl,
-    websiteCheckedAt: checkedAt,
-    updatedAt: checkedAt,
-  }).where(eq(promoVisuals.id, row.id));
-  return { ...row, websiteImageUrl: imageUrl, websiteCheckedAt: checkedAt };
-}
-
-type ThreadRef = Pick<typeof gmailBridgeThreads.$inferSelect, "id" | "dealId" | "threadId" | "brand">;
+type ThreadRef = Pick<typeof gmailBridgeThreads.$inferSelect, "id" | "dealId" | "threadId" | "brand" | "updatedAt">;
 type MessageRef = Pick<typeof gmailBridgeMessages.$inferSelect, "messageId" | "threadRowId" | "subject" | "snippet" | "attachmentsJson">;
 
 /** D1 allows about 100 bound values per query, so id lists go out in small batches. */
 const ID_BATCH = 80;
 /** Newest mail first. A product photo is almost always in the latest few messages. */
 const MAX_MESSAGES_PER_SUBJECT = 40;
+/** Brand fallback only. An exact deal or Gmail thread match is not capped. */
+const BRAND_THREAD_CAP = 8;
+/** Webflow Cloud closes the request at 20s. Stop reading mail before that. */
+const MESSAGE_BUDGET_MS = 4000;
+const THREAD_COLUMNS = {
+  id: gmailBridgeThreads.id,
+  dealId: gmailBridgeThreads.dealId,
+  threadId: gmailBridgeThreads.threadId,
+  brand: gmailBridgeThreads.brand,
+  updatedAt: gmailBridgeThreads.updatedAt,
+};
 
 function batches<T>(items: T[], size = ID_BATCH): T[][] {
   const out: T[][] = [];
@@ -113,12 +112,20 @@ function batches<T>(items: T[], size = ID_BATCH): T[][] {
   return out;
 }
 
-function matchedThreads(subject: PromoSubject, threads: ThreadRef[], byBrand: Map<string, ThreadRef[]>) {
-  const exact = threads.filter((thread) => (
+function dedupeThreads(threads: ThreadRef[]) {
+  const seen = new Set<string>();
+  return threads.filter((thread) => {
+    if (seen.has(thread.id)) return false;
+    seen.add(thread.id);
+    return true;
+  });
+}
+
+function exactThreads(subject: PromoSubject, threads: ThreadRef[]) {
+  return dedupeThreads(threads.filter((thread) => (
     (subject.dealId && thread.dealId === subject.dealId)
     || (subject.gmailThreadId && thread.threadId === subject.gmailThreadId)
-  ));
-  return exact.length > 0 ? exact : (byBrand.get(brandKey(subject.brand)) ?? []);
+  )));
 }
 
 function emailCandidates(
@@ -168,28 +175,87 @@ function viewFor(
   };
 }
 
-async function messagesForThreads(db: PortalDb, threadIds: string[]) {
-  const messagesByThread = new Map<string, MessageRef[]>();
-  for (const part of batches(threadIds)) {
-    // One row number per thread, so a busy mailbox cannot crowd out the others in the same batch.
-    const rows = await db.all<MessageRef>(sql`
-      SELECT message_id AS messageId,
-             thread_row_id AS threadRowId,
-             subject,
-             snippet,
-             attachments_json AS attachmentsJson
-      FROM (
-        SELECT message_id, thread_row_id, subject, snippet, attachments_json,
-               ROW_NUMBER() OVER (PARTITION BY thread_row_id ORDER BY created_at DESC) AS rn
-        FROM gmail_bridge_messages
-        WHERE thread_row_id IN (${sql.join(part.map((id) => sql`${id}`), sql`, `)})
-      )
-      WHERE rn <= ${MAX_MESSAGES_PER_SUBJECT}
+async function threadsByIds(db: PortalDb, column: "deal" | "gmail", ids: string[]) {
+  const rows: ThreadRef[] = [];
+  for (const part of batches(ids)) {
+    const where = column === "deal"
+      ? inArray(gmailBridgeThreads.dealId, part)
+      : inArray(gmailBridgeThreads.threadId, part);
+    rows.push(...await db.select(THREAD_COLUMNS).from(gmailBridgeThreads).where(where));
+  }
+  return rows;
+}
+
+async function threadsByBrand(db: PortalDb, keys: string[]) {
+  const byBrand = new Map<string, ThreadRef[]>();
+  for (const part of batches(keys)) {
+    const rows = await db.all<ThreadRef>(sql`
+      SELECT id,
+             deal_id AS dealId,
+             thread_id AS threadId,
+             brand,
+             updated_at AS updatedAt
+      FROM gmail_bridge_threads
+      WHERE lower(trim(brand)) IN (${sql.join(part.map((key) => sql`${key}`), sql`, `)})
     `);
     for (const row of rows) {
-      const list = messagesByThread.get(row.threadRowId);
+      const key = brandKey(row.brand);
+      const list = byBrand.get(key);
       if (list) list.push(row);
-      else messagesByThread.set(row.threadRowId, [row]);
+      else byBrand.set(key, [row]);
+    }
+  }
+  for (const [key, list] of byBrand) {
+    list.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
+    byBrand.set(key, list.slice(0, BRAND_THREAD_CAP));
+  }
+  return byBrand;
+}
+
+async function matchedThreadsFor(db: PortalDb, subjects: PromoSubject[]) {
+  const dealIds = [...new Set(subjects.flatMap((subject) => subject.dealId ? [subject.dealId] : []))];
+  const gmailIds = [...new Set(subjects.flatMap((subject) => subject.gmailThreadId ? [subject.gmailThreadId] : []))];
+  const found = dedupeThreads([
+    ...await threadsByIds(db, "deal", dealIds),
+    ...await threadsByIds(db, "gmail", gmailIds),
+  ]);
+  const matched = new Map<string, ThreadRef[]>();
+  const needBrand: PromoSubject[] = [];
+  for (const subject of subjects) {
+    const exact = exactThreads(subject, found);
+    if (exact.length > 0) matched.set(subject.key, exact);
+    else needBrand.push(subject);
+  }
+  if (needBrand.length > 0) {
+    const keys = [...new Set(needBrand.map((subject) => brandKey(subject.brand)).filter(Boolean))];
+    const byBrand = keys.length > 0 ? await threadsByBrand(db, keys) : new Map<string, ThreadRef[]>();
+    for (const subject of needBrand) matched.set(subject.key, byBrand.get(brandKey(subject.brand)) ?? []);
+  }
+  return matched;
+}
+
+async function messagesForThreads(db: PortalDb, threadIds: string[]) {
+  const messagesByThread = new Map<string, MessageRef[]>();
+  const started = Date.now();
+  const unique = [...new Set(threadIds)];
+  for (let index = 0; index < unique.length; index += 4) {
+    if (Date.now() - started > MESSAGE_BUDGET_MS) break;
+    const part = unique.slice(index, index + 4);
+    const groups = await Promise.all(part.map((threadId) => db
+      .select({
+        messageId: gmailBridgeMessages.messageId,
+        threadRowId: gmailBridgeMessages.threadRowId,
+        subject: gmailBridgeMessages.subject,
+        snippet: gmailBridgeMessages.snippet,
+        attachmentsJson: gmailBridgeMessages.attachmentsJson,
+      })
+      .from(gmailBridgeMessages)
+      .where(eq(gmailBridgeMessages.threadRowId, threadId))
+      .orderBy(desc(gmailBridgeMessages.createdAt))
+      .limit(MAX_MESSAGES_PER_SUBJECT)));
+    for (const rows of groups) {
+      const threadId = rows[0]?.threadRowId;
+      if (threadId) messagesByThread.set(threadId, rows);
     }
   }
   return messagesByThread;
@@ -198,49 +264,23 @@ async function messagesForThreads(db: PortalDb, threadIds: string[]) {
 export async function loadPromoViews(db: PortalDb, subjects: PromoSubject[]): Promise<Record<string, PromoView>> {
   const views: Record<string, PromoView> = {};
   if (subjects.length === 0) return views;
-  // Only the rows these subjects can use. The old code read every promo row,
-  // every Gmail thread, and every Gmail message in the database on each page view.
+  // Threads and messages are limited to these subjects. A page view does not
+  // scan the mailbox or call a brand website. A saved website image is reused.
   const subjectIds = [...new Set(subjects.map((subject) => subject.id))];
   const storedRows: StoredVisual[] = [];
   for (const part of batches(subjectIds)) {
     storedRows.push(...await db.select().from(promoVisuals).where(inArray(promoVisuals.subjectId, part)));
   }
-  const threads: ThreadRef[] = await db
-    .select({ id: gmailBridgeThreads.id, dealId: gmailBridgeThreads.dealId, threadId: gmailBridgeThreads.threadId, brand: gmailBridgeThreads.brand })
-    .from(gmailBridgeThreads);
-  const byBrand = new Map<string, ThreadRef[]>();
-  for (const thread of threads) {
-    const key = brandKey(thread.brand);
-    const list = byBrand.get(key);
-    if (list) list.push(thread);
-    else byBrand.set(key, [thread]);
-  }
-  const matchedBySubject = new Map<string, ThreadRef[]>();
+  const matchedBySubject = await matchedThreadsFor(db, subjects);
   const wantedThreadIds = new Set<string>();
-  for (const subject of subjects) {
-    const matched = matchedThreads(subject, threads, byBrand);
-    matchedBySubject.set(subject.key, matched);
-    for (const thread of matched) wantedThreadIds.add(thread.id);
+  for (const threads of matchedBySubject.values()) {
+    for (const thread of threads) wantedThreadIds.add(thread.id);
   }
   const messagesByThread = await messagesForThreads(db, [...wantedThreadIds]);
   const storedByKey = new Map(storedRows.map((row) => [`${row.subjectType}:${row.subjectId}`, row]));
-  const refreshed = new Map<string, StoredVisual>();
-  const started = Date.now();
-  for (const subject of subjects) {
-    if (subject.type === "review") continue;
-    const row = storedByKey.get(`${subject.type}:${subject.id}`);
-    if (!row || refreshed.has(row.id)) continue;
-    // A slow brand site must not hold the creator home open until the worker is killed.
-    if (Date.now() - started > 2000) continue;
-    try {
-      refreshed.set(row.id, await refreshWebsiteImage(db, row));
-    } catch {
-      refreshed.set(row.id, row);
-    }
-  }
   for (const subject of subjects) {
     const lookupType = subject.type === "review" ? "review" : subject.type;
-    const row = refreshed.get(storedByKey.get(`${lookupType}:${subject.id}`)?.id ?? "") ?? storedByKey.get(`${lookupType}:${subject.id}`) ?? null;
+    const row = storedByKey.get(`${lookupType}:${subject.id}`) ?? null;
     const email = emailCandidates(matchedBySubject.get(subject.key) ?? [], messagesByThread);
     views[subject.key] = viewFor(subject, row, email);
   }

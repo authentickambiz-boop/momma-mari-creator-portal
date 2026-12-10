@@ -9,6 +9,7 @@ import { boldSignEnabled } from "../src/lib/boldsign";
 import {
   brandBillingSummary,
   depositHalfCents,
+  ensureCreatorDeposits,
   ensureDealDeposit,
   FILMING_LOCK_MESSAGE,
   filmingLockForDeal,
@@ -89,6 +90,20 @@ describe("brand deposits", { concurrency: 1 }, () => {
     assert.equal(files.includes("stripe_invoicing_enabled"), false);
     assert.equal(depositHalfCents(200000), 100000);
     assert.equal(depositHalfCents(101), 51);
+  });
+
+  test("the home creates a deposit row once and does not keep querying a gifted deal", async () => {
+    await insertDeal(db, { id: "deposit-batch-paid", brand: "Batch Paid", creatorId: "deposit-batch", rateCents: 200000, workflowStage: "waiting_for_product" });
+    await insertDeal(db, { id: "deposit-batch-gift", brand: "Batch Gift", creatorId: "deposit-batch", rateCents: null, paymentTerms: "Gifted product", workflowStage: "waiting_for_product" });
+    await ensureCreatorDeposits(db, "deposit-batch");
+    const paid = await db.select().from(dealDeposits).where(eq(dealDeposits.dealId, "deposit-batch-paid"));
+    const gift = await db.select().from(dealDeposits).where(eq(dealDeposits.dealId, "deposit-batch-gift"));
+    assert.equal(paid.length, 1);
+    assert.equal(paid[0]?.status, "not_requested");
+    assert.equal(paid[0]?.amountCents, 100000);
+    assert.equal(gift.length, 0);
+    await ensureCreatorDeposits(db, "deposit-batch");
+    assert.equal((await db.select().from(dealDeposits).where(eq(dealDeposits.dealId, "deposit-batch-paid"))).length, 1);
   });
 
   test("a new brand's paid deal stays locked until the deposit is received", async () => {
