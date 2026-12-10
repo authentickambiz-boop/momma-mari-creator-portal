@@ -11,7 +11,6 @@ import { gather } from "./parallel";
 import { guardPortal } from "./portal-error";
 import { readSession, rememberSessionProfile, sessionProfileFresh, sessionCookieName, type SessionRecord } from "./session";
 import type { CreatorProfile, Viewer } from "./types";
-import { worldsReturnPath } from "./worlds/office-return";
 
 /** Managers see connection status only. Links, tokens, and passwords stay with the owner. */
 export function hideAccountCredentials(creator: CreatorProfile): CreatorProfile {
@@ -102,13 +101,9 @@ export const currentViewer = cache(async (): Promise<Viewer | null> => {
   return viewer;
 });
 
-export async function requireViewer(returnPath?: string) {
+export async function requireViewer() {
   const viewer = await currentViewer();
-  if (!viewer) {
-    const next = worldsReturnPath(returnPath);
-    if (next) redirect(`/login?next=${next}`);
-    redirect("/login");
-  }
+  if (!viewer) redirect("/login");
   return viewer;
 }
 

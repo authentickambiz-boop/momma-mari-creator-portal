@@ -33,7 +33,7 @@ import { finishErrorCode } from "@/lib/finish-notes";
 import { noticeErrorCode } from "@/lib/notice-notes";
 import { onboardingPlatformId } from "@/lib/onboarding-fields";
 import { creatorStartPath, saveQuestionnaireStep } from "@/lib/questionnaire";
-import { worldsReturnPath } from "@/lib/worlds/office-return";
+import { portalHomeReturn } from "@/lib/portal-return";
 import { resolveLogin } from "@/lib/queries";
 import { rememberCreatorLogin } from "@/lib/gmail-bridge-start";
 import { warmSessionProfile } from "@/lib/session-profile";
@@ -650,7 +650,7 @@ export async function devLoginAction(formData: FormData) {
   await rememberCreatorLogin(db, result.viewer);
   const jar = await cookies();
   jar.set(sessionCookieName(), session.cookieValue, sessionCookieOptions());
-  const next = worldsReturnPath(String(formData.get("next") ?? ""));
+  const next = portalHomeReturn(String(formData.get("next") ?? ""));
   const start = next ?? await creatorStartPath(db, result.viewer);
   await warmed;
   redirect(start);

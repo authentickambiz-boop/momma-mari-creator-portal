@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import { campaigns, deals, giftedOffers, gmailBridgeMessages, gmailBridgeThreads, promoImageFiles, promoVisuals } from "@/db/schema";
 import { brandKey } from "./brand-crm";
@@ -99,22 +99,37 @@ async function refreshWebsiteImage(db: PortalDb, row: StoredVisual) {
   return { ...row, websiteImageUrl: imageUrl, websiteCheckedAt: checkedAt };
 }
 
-function emailCandidates(
-  subject: PromoSubject,
-  threads: (typeof gmailBridgeThreads.$inferSelect)[],
-  messages: (typeof gmailBridgeMessages.$inferSelect)[],
-): PromoCandidate[] {
+type ThreadRef = Pick<typeof gmailBridgeThreads.$inferSelect, "id" | "dealId" | "threadId" | "brand">;
+type MessageRef = Pick<typeof gmailBridgeMessages.$inferSelect, "messageId" | "threadRowId" | "subject" | "snippet" | "attachmentsJson">;
+
+/** D1 allows about 100 bound values per query, so id lists go out in small batches. */
+const ID_BATCH = 80;
+/** Newest mail first. A product photo is almost always in the latest few messages. */
+const MAX_MESSAGES_PER_SUBJECT = 40;
+
+function batches<T>(items: T[], size = ID_BATCH): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+function matchedThreads(subject: PromoSubject, threads: ThreadRef[], byBrand: Map<string, ThreadRef[]>) {
   const exact = threads.filter((thread) => (
     (subject.dealId && thread.dealId === subject.dealId)
     || (subject.gmailThreadId && thread.threadId === subject.gmailThreadId)
   ));
-  const matched = exact.length > 0
-    ? exact
-    : threads.filter((thread) => brandKey(thread.brand) === brandKey(subject.brand));
-  const threadIds = new Set(matched.map((thread) => thread.id));
+  return exact.length > 0 ? exact : (byBrand.get(brandKey(subject.brand)) ?? []);
+}
+
+function emailCandidates(
+  matched: ThreadRef[],
+  messagesByThread: Map<string, MessageRef[]>,
+): PromoCandidate[] {
+  const messages = matched
+    .flatMap((thread) => messagesByThread.get(thread.id) ?? [])
+    .slice(0, MAX_MESSAGES_PER_SUBJECT);
   const candidates: PromoCandidate[] = [];
   for (const message of messages) {
-    if (!threadIds.has(message.threadRowId)) continue;
     for (const file of parseAttachments(message.attachmentsJson)) {
       if (!isImageReference(file.filename, file.mimeType) || isSkippableImage(file.filename)) continue;
       const url = withBasePath(
@@ -153,14 +168,61 @@ function viewFor(
   };
 }
 
+async function messagesForThreads(db: PortalDb, threadIds: string[]) {
+  const messagesByThread = new Map<string, MessageRef[]>();
+  for (const part of batches(threadIds)) {
+    // One row number per thread, so a busy mailbox cannot crowd out the others in the same batch.
+    const rows = await db.all<MessageRef>(sql`
+      SELECT message_id AS messageId,
+             thread_row_id AS threadRowId,
+             subject,
+             snippet,
+             attachments_json AS attachmentsJson
+      FROM (
+        SELECT message_id, thread_row_id, subject, snippet, attachments_json,
+               ROW_NUMBER() OVER (PARTITION BY thread_row_id ORDER BY created_at DESC) AS rn
+        FROM gmail_bridge_messages
+        WHERE thread_row_id IN (${sql.join(part.map((id) => sql`${id}`), sql`, `)})
+      )
+      WHERE rn <= ${MAX_MESSAGES_PER_SUBJECT}
+    `);
+    for (const row of rows) {
+      const list = messagesByThread.get(row.threadRowId);
+      if (list) list.push(row);
+      else messagesByThread.set(row.threadRowId, [row]);
+    }
+  }
+  return messagesByThread;
+}
+
 export async function loadPromoViews(db: PortalDb, subjects: PromoSubject[]): Promise<Record<string, PromoView>> {
   const views: Record<string, PromoView> = {};
   if (subjects.length === 0) return views;
-  const [storedRows, threads, messages] = await Promise.all([
-    db.select().from(promoVisuals),
-    db.select().from(gmailBridgeThreads),
-    db.select().from(gmailBridgeMessages),
-  ]);
+  // Only the rows these subjects can use. The old code read every promo row,
+  // every Gmail thread, and every Gmail message in the database on each page view.
+  const subjectIds = [...new Set(subjects.map((subject) => subject.id))];
+  const storedRows: StoredVisual[] = [];
+  for (const part of batches(subjectIds)) {
+    storedRows.push(...await db.select().from(promoVisuals).where(inArray(promoVisuals.subjectId, part)));
+  }
+  const threads: ThreadRef[] = await db
+    .select({ id: gmailBridgeThreads.id, dealId: gmailBridgeThreads.dealId, threadId: gmailBridgeThreads.threadId, brand: gmailBridgeThreads.brand })
+    .from(gmailBridgeThreads);
+  const byBrand = new Map<string, ThreadRef[]>();
+  for (const thread of threads) {
+    const key = brandKey(thread.brand);
+    const list = byBrand.get(key);
+    if (list) list.push(thread);
+    else byBrand.set(key, [thread]);
+  }
+  const matchedBySubject = new Map<string, ThreadRef[]>();
+  const wantedThreadIds = new Set<string>();
+  for (const subject of subjects) {
+    const matched = matchedThreads(subject, threads, byBrand);
+    matchedBySubject.set(subject.key, matched);
+    for (const thread of matched) wantedThreadIds.add(thread.id);
+  }
+  const messagesByThread = await messagesForThreads(db, [...wantedThreadIds]);
   const storedByKey = new Map(storedRows.map((row) => [`${row.subjectType}:${row.subjectId}`, row]));
   const refreshed = new Map<string, StoredVisual>();
   const started = Date.now();
@@ -179,7 +241,7 @@ export async function loadPromoViews(db: PortalDb, subjects: PromoSubject[]): Pr
   for (const subject of subjects) {
     const lookupType = subject.type === "review" ? "review" : subject.type;
     const row = refreshed.get(storedByKey.get(`${lookupType}:${subject.id}`)?.id ?? "") ?? storedByKey.get(`${lookupType}:${subject.id}`) ?? null;
-    const email = emailCandidates(subject, threads, messages);
+    const email = emailCandidates(matchedBySubject.get(subject.key) ?? [], messagesByThread);
     views[subject.key] = viewFor(subject, row, email);
   }
   return views;
@@ -189,7 +251,15 @@ export async function promoViewsForDeals(
   db: PortalDb,
   dealsIn: { id: string; brand: string; subtitle: string | null; gmailThreadId?: string | null }[],
 ) {
-  const rows = await db.select({ id: deals.id, gmailThreadId: deals.gmailThreadId, subtitle: deals.subtitle }).from(deals);
+  const wanted = [...new Set(dealsIn.map((deal) => deal.id))];
+  const rows: { id: string; gmailThreadId: string | null; subtitle: string | null }[] = [];
+  for (const part of batches(wanted)) {
+    rows.push(...await db.select({
+      id: deals.id,
+      gmailThreadId: deals.gmailThreadId,
+      subtitle: deals.subtitle,
+    }).from(deals).where(inArray(deals.id, part)));
+  }
   const byId = new Map(rows.map((row) => [row.id, row]));
   return loadPromoViews(db, dealsIn.map((deal) => {
     const row = byId.get(deal.id);

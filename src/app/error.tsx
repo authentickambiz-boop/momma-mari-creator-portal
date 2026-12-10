@@ -21,6 +21,8 @@ export default function ErrorPage({
 
   useEffect(() => {
     let cancel = false;
+    // Shows the real message in the browser console too, since the server log only gets it after this call succeeds.
+    console.error("[portal-error]", error);
     reportPortalError({
       message: error instanceof Error ? error.message : "",
       digest,

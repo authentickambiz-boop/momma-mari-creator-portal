@@ -41,7 +41,6 @@ import { resolveLogin } from "@/lib/queries";
 import { createSession, sessionCookieName, sessionCookieOptions } from "@/lib/session";
 import { warmSessionProfile } from "@/lib/session-profile";
 import { completeFreeSignup, FREE_SIGNUP_COOKIE, readCookie, SIGNUP_GRANT_COOKIE } from "@/lib/signup-codes";
-import { WORLDS_RETURN_COOKIE, worldsReturnCookie } from "@/lib/worlds/office-return";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -60,17 +59,16 @@ export async function GET(request: Request) {
     return finishCalendarConnect(code, state);
   }
   const cookie = request.headers.get("cookie") ?? "";
-  const worlds = worldsReturnCookie(cookie);
   const home = portalHomeCookie(cookie);
   const stateCookie = cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${oauthStateCookieName()}=`))?.split("=").slice(1).join("=");
   const valid = await verifyOAuthState(stateCookie ? decodeURIComponent(stateCookie) : undefined, state);
-  if (!valid || !code) return loginRedirect("oauth", worlds);
+  if (!valid || !code) return loginRedirect("oauth");
   const email = await exchangeCode(code);
-  if (!email) return loginRedirect("oauth", worlds);
+  if (!email) return loginRedirect("oauth");
   const db = await getDb();
   const login = await resolveLogin(db, email);
   const signingUp = readCookie(cookie, FREE_SIGNUP_COOKIE) === "1";
-  if (!login.ok && !signingUp) return loginRedirect("not_allowed", worlds);
+  if (!login.ok && !signingUp) return loginRedirect("not_allowed");
   const viewer = login.ok ? login.viewer : null;
   const created = viewer ? null : await completeFreeSignup(db, email, readCookie(cookie, SIGNUP_GRANT_COOKIE));
   if (!viewer && created && !created.ok) {
@@ -79,12 +77,12 @@ export async function GET(request: Request) {
     return response;
   }
   const person = viewer ?? (created && created.ok ? created.viewer : null);
-  if (!person) return loginRedirect("not_allowed", worlds);
+  if (!person) return loginRedirect("not_allowed");
   const session = await createSession(db, person);
   const warmed = warmSessionProfile(db, session.record, person);
   await rememberCreatorLogin(db, person);
-  let start = worlds ?? home ?? "/";
-  if (!worlds && !home) {
+  let start = home ?? "/";
+  if (!home) {
     try {
       start = await creatorStartPath(db, person);
     } catch (error) {
@@ -100,7 +98,6 @@ export async function GET(request: Request) {
   const response = NextResponse.redirect(`${appBaseUrl()}${start}`);
   response.cookies.set(sessionCookieName(), session.cookieValue, sessionCookieOptions());
   response.cookies.set(oauthStateCookieName(), "", { ...sessionCookieOptions(), maxAge: 0 });
-  response.cookies.set(WORLDS_RETURN_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
   response.cookies.set(PORTAL_HOME_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
   clearSignupCookies(response);
   return response;
@@ -111,11 +108,8 @@ function clearSignupCookies(response: NextResponse) {
   response.cookies.set(SIGNUP_GRANT_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
 }
 
-function loginRedirect(error: string, worlds: string | null) {
-  const next = worlds ? `&next=${worlds}` : "";
-  const response = NextResponse.redirect(`${appBaseUrl()}/login?error=${error}${next}`);
-  response.cookies.set(WORLDS_RETURN_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
-  return response;
+function loginRedirect(error: string) {
+  return NextResponse.redirect(`${appBaseUrl()}/login?error=${error}`);
 }
 
 async function finishGmailBridge(code: string | null, state: string | null) {
