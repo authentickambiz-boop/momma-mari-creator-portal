@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { dismissCreatorNoticeAction, dismissNotificationAction } from "@/app/actions";
 import { CheckoutSuccessNote } from "@/components/checkout-success-note";
 import { DealBoard } from "@/components/deal-board";
@@ -10,7 +10,7 @@ import { dealPowers } from "@/lib/authz";
 import { longDate } from "@/lib/format";
 import { currentViewer, loadPortal } from "@/lib/current-user";
 import { gather } from "@/lib/parallel";
-import { guardPortal } from "@/lib/portal-error";
+import { guardPortal, logPortalError } from "@/lib/portal-error";
 import { welcomeChecklist } from "@/lib/welcome-checklist";
 import { dismissChecklistAction } from "@/app/free-actions";
 import { ensureInviteCode } from "@/lib/signup-codes";
@@ -42,7 +42,36 @@ const TODO_NOTES: Record<string, string> = {
 };
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ creator?: string; passed?: string; invite?: string; noticeError?: string; checkout?: string; todo?: string }> }) {
+  const started = Date.now();
+  try {
+    const page = await SignedInHome({ searchParams });
+    const elapsed = Date.now() - started;
+    if (elapsed > 8000) console.error(`[portal-server-error] signed-in home slow ${elapsed}ms`);
+    console.info(`[portal-home] done ${elapsed}ms`);
+    return page;
+  } catch (error) {
+    unstable_rethrow(error);
+    const ref = logPortalError("signed-in home", error);
+    console.error(`[portal-server-error] signed-in home failed after ${Date.now() - started}ms ref=${ref}`);
+    return (
+      <div className="state-page" id="main">
+        <div className="card login-card state-card">
+          <p className="eyebrow">This page stopped</p>
+          <h1>Something went wrong</h1>
+          <p className="note alert" role="alert">
+            Your deals are still private. Nothing was emailed or charged. Try again in a moment.
+            {` Reference ${ref}.`}
+          </p>
+          <Link className="btn" href="/">Try again</Link>
+        </div>
+      </div>
+    );
+  }
+}
+
+async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?: string; passed?: string; invite?: string; noticeError?: string; checkout?: string; todo?: string }> }) {
   const params = await searchParams;
+  console.info("[portal-home] start");
   if (!(await currentViewer())) redirect("/login?next=/");
   const portal = await loadPortal(params.creator ?? null);
   const freeHome = portal.creatorFree;

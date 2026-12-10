@@ -20,8 +20,11 @@ export function logPortalError(label: string, error: unknown, digest?: string | 
   const ref = portalErrorRef(digest);
   const message = error instanceof Error ? error.message : String(error ?? "");
   const stack = error instanceof Error ? error.stack ?? "" : "";
-  console.error(`[portal-error ref=${ref}] ${label}: ${redactPortalLog(message).slice(0, 500)}`);
-  if (stack) console.error(`[portal-error ref=${ref}] ${redactPortalLog(stack).slice(0, 2000)}`);
+  const safeMessage = redactPortalLog(message).slice(0, 500);
+  const safeStack = redactPortalLog(stack).slice(0, 2000);
+  console.error(`[portal-server-error] ref=${ref} ${label}: ${safeMessage}`);
+  console.error(`[portal-error ref=${ref}] ${label}: ${safeMessage}`);
+  if (safeStack) console.error(`[portal-server-error] ref=${ref} ${safeStack}`);
   return ref;
 }
 

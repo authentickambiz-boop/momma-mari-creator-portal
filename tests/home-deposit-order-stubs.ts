@@ -25,7 +25,7 @@ function moduleFrom(lines: string[]) {
 
 export const homeDepositStubs: Record<string, string> = {
   "next/link": "export default function Link(){ return null; }\n",
-  "next/navigation": "export function redirect(path){ throw new Error('redirect ' + String(path)); }\n",
+  "next/navigation": "export function redirect(path){ throw new Error('redirect ' + String(path)); }\nexport function unstable_rethrow(){}\n",
   "@/app/actions": moduleFrom([
     fn("dismissCreatorNoticeAction", "null"),
     fn("dismissNotificationAction", "null"),

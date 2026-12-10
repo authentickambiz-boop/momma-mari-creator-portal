@@ -398,13 +398,71 @@ async function ensureDepositsForDeals(db: PortalDb, rows: { id: string; workflow
   });
   if (open.length === 0) return;
   const tracked = new Set<string>();
-  for (let i = 0; i < open.length; i += 80) {
-    const part = open.slice(i, i + 80).map((row) => row.id);
+  const openIds = open.map((row) => row.id);
+  for (let i = 0; i < openIds.length; i += 80) {
+    const part = openIds.slice(i, i + 80);
     const found = await db.select({ dealId: dealDeposits.dealId }).from(dealDeposits).where(inArray(dealDeposits.dealId, part));
     for (const row of found) tracked.add(row.dealId);
   }
-  for (const row of open) {
-    if (!tracked.has(row.id)) await ensureDealDeposit(db, row.id);
+  const missing = openIds.filter((id) => !tracked.has(id));
+  if (missing.length === 0) return;
+  // Gifted and Net 30 deals never get a row. Classify them from one read
+  // instead of calling ensureDealDeposit, which queried each of them again
+  // on every later page view.
+  const loaded: {
+    id: string;
+    brand: string;
+    workflowStage: string | null;
+    rateCents: number | null;
+    pipelineCents: number | null;
+    paymentTerms: string | null;
+    rateLabel: string | null;
+    amountDisplay: string | null;
+  }[] = [];
+  const owedByDeal = new Map<string, number | null>();
+  for (let i = 0; i < missing.length; i += 80) {
+    const part = missing.slice(i, i + 80);
+    loaded.push(...await db.select({
+      id: deals.id,
+      brand: deals.brand,
+      workflowStage: deals.workflowStage,
+      rateCents: deals.rateCents,
+      pipelineCents: deals.pipelineCents,
+      paymentTerms: deals.paymentTerms,
+      rateLabel: deals.rateLabel,
+      amountDisplay: deals.amountDisplay,
+    }).from(deals).where(inArray(deals.id, part)));
+    const paymentsRows = await db.select({
+      dealId: payments.dealId,
+      amountOwedCents: payments.amountOwedCents,
+    }).from(payments).where(inArray(payments.dealId, part));
+    for (const row of paymentsRows) {
+      if (!owedByDeal.has(row.dealId)) owedByDeal.set(row.dealId, row.amountOwedCents);
+    }
+  }
+  const termRows = await db.select({ brandKey: brandBillingTerms.brandKey, terms: brandBillingTerms.terms }).from(brandBillingTerms);
+  const termsByKey = new Map(termRows.map((row) => [row.brandKey, row.terms === "net_30" ? "net_30" as const : "deposit_first" as const]));
+  const timestamp = nowIso();
+  for (const deal of loaded) {
+    const owed = owedByDeal.get(deal.id) ?? null;
+    if (isGiftedOrUnpaidDeal(deal, owed)) continue;
+    if ((termsByKey.get(brandKey(deal.brand)) ?? "deposit_first") === "net_30") continue;
+    const order = getDealStage(deal.workflowStage)?.order ?? null;
+    if (order == null || order >= FILMING_ORDER) continue;
+    const total = brandDealTotalCents(deal, owed);
+    await db.insert(dealDeposits).values({
+      dealId: deal.id,
+      status: "not_requested",
+      amountCents: total == null ? null : depositHalfCents(total),
+      invoicedOn: null,
+      receivedOn: null,
+      overrideReason: null,
+      overrideBy: null,
+      overrideAt: null,
+      updatedBy: "portal",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
   }
 }
 

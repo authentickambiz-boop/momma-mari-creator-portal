@@ -93,7 +93,7 @@ function toCreator(row: typeof creators.$inferSelect): CreatorProfile {
   };
 }
 
-function toSummary(row: typeof deals.$inferSelect, creatorName: string): DealSummary {
+function toSummary(row: Pick<typeof deals.$inferSelect, "id" | "creatorId" | "brand" | "subtitle" | "status" | "amountDisplay" | "chipsJson" | "nextStep" | "visibleToCreator" | "needsCreator" | "isSeed" | "uploadEnabled" | "earningsChipText" | "earningsChipTone" | "pipelineCents" | "pipelineName" | "sortOrder" | "workflowStage" | "updatedAt" | "postDate" | "rushRevision">, creatorName: string): DealSummary {
   return {
     id: row.id,
     creatorId: row.creatorId,
@@ -250,7 +250,29 @@ async function creatorNameMap(db: PortalDb) {
 
 export async function listDealsForViewer(db: PortalDb, viewer: Viewer, creatorId: string | "all", names?: Map<string, string>) {
   const resolved = names ?? await creatorNameMap(db);
-  const rows = await db.select().from(deals).orderBy(asc(deals.sortOrder), asc(deals.brand));
+  const rows = await db.select({
+    id: deals.id,
+    creatorId: deals.creatorId,
+    brand: deals.brand,
+    subtitle: deals.subtitle,
+    status: deals.status,
+    amountDisplay: deals.amountDisplay,
+    chipsJson: deals.chipsJson,
+    nextStep: deals.nextStep,
+    visibleToCreator: deals.visibleToCreator,
+    needsCreator: deals.needsCreator,
+    isSeed: deals.isSeed,
+    uploadEnabled: deals.uploadEnabled,
+    earningsChipText: deals.earningsChipText,
+    earningsChipTone: deals.earningsChipTone,
+    pipelineCents: deals.pipelineCents,
+    pipelineName: deals.pipelineName,
+    sortOrder: deals.sortOrder,
+    workflowStage: deals.workflowStage,
+    updatedAt: deals.updatedAt,
+    postDate: deals.postDate,
+    rushRevision: deals.rushRevision,
+  }).from(deals).orderBy(asc(deals.sortOrder), asc(deals.brand));
   return rows
     .filter((row) => {
       if (!canSeeDeal(viewer, row)) return false;

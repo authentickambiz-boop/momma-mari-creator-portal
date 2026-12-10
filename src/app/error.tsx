@@ -66,6 +66,7 @@ export default function ErrorPage({
         <p className="note alert" role="alert">
           Your deals are still private. Nothing was emailed or charged. Try again, and if it keeps happening Kamron can check the server log.
           {ref ? ` Reference ${ref}.` : ""}
+          {digest ? ` Digest ${digest}.` : ""}
         </p>
         <div className="stack">
           <form action="" method="get" onSubmit={tryAgain}>
