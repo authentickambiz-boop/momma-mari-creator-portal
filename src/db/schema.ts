@@ -118,6 +118,13 @@ export const deals = sqliteTable("deals", {
   driveFolderId: text("drive_folder_id"),
   sortOrder: integer("sort_order").notNull(),
   isSeed: integer("is_seed", { mode: "boolean" }).notNull(),
+  deadlineReview: text("deadline_review").notNull().default("clear"),
+  postingFlexible: integer("posting_flexible", { mode: "boolean" }).notNull().default(false),
+  expiredAt: text("expired_at"),
+  expiryReason: text("expiry_reason"),
+  proposedPostDate: text("proposed_post_date"),
+  proposedFlexible: integer("proposed_flexible", { mode: "boolean" }).notNull().default(false),
+  archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -1305,6 +1312,7 @@ export const creatorOfferReviews = sqliteTable("creator_offer_reviews", {
   counterNote: text("counter_note"),
   decidedAt: text("decided_at"),
   reviewMode: text("review_mode"),
+  archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
 });
 

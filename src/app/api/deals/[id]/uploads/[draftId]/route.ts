@@ -4,6 +4,9 @@ import { currentViewer } from "@/lib/current-user";
 import { forwardChunk } from "@/lib/drive";
 import { getDealAccessRow, getDraftRow, markDraftProgress } from "@/lib/queries";
 import { creatorFilmingBlocked } from "@/lib/brand-deposits";
+import { blockCreatorUpload } from "@/lib/deal-window";
+import { loggedRouteError } from "@/lib/http";
+import { logPortalError } from "@/lib/portal-error";
 import { assertCanUpload, parseContentRange, validateChunk } from "@/lib/uploads";
 import { onDraftSubmitted } from "@/lib/video-review";
 
@@ -11,10 +14,15 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   const viewer = await currentViewer();
   if (!viewer) return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   const { id, draftId } = await context.params;
+  try {
   const db = await getDb();
   const deal = await getDealAccessRow(db, id);
   if (!deal) return NextResponse.json({ error: "That deal isn't on your list." }, { status: 404 });
-  const allowed = assertCanUpload(viewer, deal);
+  const blocked = await blockCreatorUpload(db, deal.id);
+  if (blocked) return NextResponse.json({ error: blocked.error }, { status: blocked.status });
+  const fresh = await getDealAccessRow(db, id);
+  if (!fresh) return NextResponse.json({ error: "That deal isn't on your list." }, { status: 404 });
+  const allowed = assertCanUpload(viewer, fresh);
   if (!allowed.ok) return NextResponse.json({ error: allowed.error }, { status: allowed.status });
   const filming = await creatorFilmingBlocked(db, deal.id, viewer.role);
   if (filming) return NextResponse.json({ error: filming.error }, { status: filming.status });
@@ -56,6 +64,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       await onDraftSubmitted(db, deal.id, { email: viewer.email });
       return NextResponse.json({ status: "complete", mode: "drive", driveFileId: result.fileId, driveFileUrl: result.fileUrl, gmailThreadId: draft.gmailThreadId });
     } catch (error) {
+      logPortalError("draft chunk drive", error);
       const message = error instanceof Error ? error.message : "Drive rejected the chunk.";
       return NextResponse.json({ error: message }, { status: 502 });
     }
@@ -74,4 +83,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     bytesReceived: received,
     driveFileId: check.complete ? "demo-not-uploaded" : null,
   });
+  } catch (error) {
+    return loggedRouteError("draft chunk", error);
+  }
 }

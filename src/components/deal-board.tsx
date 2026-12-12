@@ -18,7 +18,9 @@ import { PromoSourceForm } from "./promo-source-form";
 import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
 import { DealDeposit } from "./deal-deposit";
+import { DealWindowActions } from "./deal-window-actions";
 import { UploadBox } from "./upload-box";
+import { expiryReasonLabel } from "@/lib/deal-window";
 import type { PromoView } from "@/lib/promo-visuals";
 import type { DealDetail, DealSummary } from "@/lib/types";
 
@@ -122,6 +124,9 @@ export function DealBoard({
                 </div>
               ) : null}
               {deal.postDate ? <div className="note">Brand post date {shortDate(deal.postDate) || deal.postDate}</div> : null}
+              {deal.deadlineReview === "pending" ? <div className="note">With Kamron · {expiryReasonLabel(deal.expiryReason)}</div> : null}
+              {deal.deadlineReview === "archived" ? <div className="note">Archived</div> : null}
+              {deal.postingFlexible ? <div className="note">Open posting</div> : null}
               {deal.rushRevision ? <div className="callout">Rush revision</div> : null}
               <div className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</div>
               {deal.nextStep ? <div className="next">→ {deal.nextStep}</div> : null}
@@ -241,6 +246,18 @@ function DealDetailView({
       <p className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</p>
       <Chips chips={deal.chips} />
       {deal.isSeed ? <p className="note">Seed data from the Oct 17, 2026 mockup.</p> : null}
+      {deal.postingFlexible ? <p className="note" data-open-posting>Open posting. There is no hard deadline, and she can upload on her own time.</p> : null}
+      {deal.deadlineReview === "pending" ? <p className="note" data-window-hold>{expiryReasonLabel(deal.expiryReason)}. This deal is off her list until you set a new date, turn on open posting, or archive it.</p> : null}
+      {deal.deadlineReview === "archived" ? <p className="note" data-deal-archived>Archived. The creator cannot see this deal.</p> : null}
+      {isOwner ? (
+        <DealWindowActions
+          dealId={deal.id}
+          creatorId={creatorId}
+          proposedPostDate={deal.proposedPostDate}
+          back="deal"
+          showReopen={deal.deadlineReview === "pending" || deal.deadlineReview === "archived"}
+        />
+      ) : null}
       {current ? (
         <>
           <div className="sec-title" style={{ marginTop: 14 }}>Where this deal is</div>

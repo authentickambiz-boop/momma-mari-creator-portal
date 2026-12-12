@@ -38,6 +38,11 @@ function deal(patch: Partial<DealSummary>): DealSummary {
     uploadDue: null,
     deadlineFlag: "none",
     rushRevision: false,
+    deadlineReview: "clear",
+    postingFlexible: false,
+    expiryReason: null,
+    proposedPostDate: null,
+    proposedFlexible: false,
     ...patch,
   };
 }

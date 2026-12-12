@@ -27,7 +27,7 @@ export function uploadDueDate(postDate: string | null | undefined) {
   return utc.toISOString().slice(0, 10);
 }
 
-function calendarDay(now: Date) {
+export function agencyCalendarDay(now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: agencyTimeZone(),
     year: "numeric",
@@ -52,7 +52,7 @@ export function deadlineFlag(postDate: string | null | undefined, workflowStage:
   if (!due) return "none" as const;
   const order = getDealStage(workflowStage)?.order;
   if (order != null && order >= DRAFT_SUBMITTED_ORDER) return "none" as const;
-  const today = calendarDay(now);
+  const today = agencyCalendarDay(now);
   if (today > due) return "overdue" as const;
   if (today >= addDays(due, -2)) return "reminder" as const;
   return "none" as const;

@@ -3,6 +3,7 @@ import type { PortalDb } from "@/db";
 import { brandReplyDrafts, creators, deals } from "@/db/schema";
 import { setDealStage } from "./deal-stage";
 import { isFakeCalendarDay } from "./deadlines";
+import { refreshDealWindow } from "./deal-window";
 import { nowIso } from "./format";
 
 function ownerOnly() {
@@ -35,7 +36,7 @@ export async function listDealReviews(db: PortalDb) {
   ]);
   const names = new Map(people.map((person) => [person.id, person.name]));
   return rows
-    .filter((row) => !row.visibleToCreator)
+    .filter((row) => !row.visibleToCreator && row.deadlineReview === "clear")
     .map((row) => ({
       id: row.id,
       brand: row.brand,
@@ -59,6 +60,10 @@ export async function publishDealReview(
   if (!deal) return { ok: false as const, status: 404, error: "Deal not found." };
   if (deal.reviewStatus === "rejected") {
     return { ok: false as const, status: 409, error: "This deal was rejected." };
+  }
+  const closed = await refreshDealWindow(db, deal.id, new Date(), { whenShown: true });
+  if (closed.held) {
+    return { ok: false as const, status: 409, error: "This date has passed. Set a new post date or open posting before the creator can see it." };
   }
   if (deal.reviewStatus === "published" && deal.visibleToCreator) {
     return { ok: true as const, changed: false };
