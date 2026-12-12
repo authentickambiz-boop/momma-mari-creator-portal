@@ -33,6 +33,7 @@ import { listUsageEndingSoon, listUsageRights, usageExpiryAlerts } from "@/lib/u
 import { queueUsageRenewalDrafts } from "@/lib/usage-renewal";
 import { syncPostedUsageNotices } from "@/lib/usage-extension";
 import { listDealsForViewer } from "@/lib/queries";
+import { sweepExpiredDeals } from "@/lib/deal-window";
 import { listCreatorSigning, signedCreatorNote } from "@/lib/signed-creators";
 
 function ApplicationsCard({ applications, note }: { applications: CreatorApplicationView[]; note: string | null }) {
@@ -149,7 +150,7 @@ const TODO_NOTES: Record<string, string> = {
   "1": "That to-do was not saved.",
 };
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ creator?: string; growthError?: string; saved?: string; invite?: string; apply?: string; applyError?: string; signed?: string; todo?: string; niche?: string }> }) {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ creator?: string; growthError?: string; saved?: string; invite?: string; apply?: string; applyError?: string; signed?: string; todo?: string; niche?: string; offers?: string }> }) {
   const params = await searchParams;
   const portal = await loadPortal(params.creator ?? null);
   const inviteNote = inviteErrorNote(params.invite);
@@ -170,6 +171,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   }
   const today = new Date().toISOString().slice(0, 10);
   await ensureOpenDeposits(portal.db);
+  await sweepExpiredDeals(portal.db);
+  const offerNote = params.offers === "archived" ? "Archived. That offer card is off her list." : null;
   const depositQueue = await listDepositsWaiting(portal.db, portal.viewer, today);
   const depositCard = (
     <div className="card" style={{ marginTop: 14 }} data-deposit-queue>
@@ -253,6 +256,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         {notices}
         {inviteNote ? <p className="private-note">{inviteNote}</p> : null}
         {signedNote ? <p className="private-note" role="alert">{signedNote}</p> : null}
+        {offerNote ? <p className="note">{offerNote}</p> : null}
         <ApplicationsCard applications={applications} note={applyNote} />
         {depositCard}
         {commissionCard}
@@ -281,6 +285,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       {notices}
       {inviteNote ? <p className="private-note">{inviteNote}</p> : null}
       {signedNote ? <p className="private-note" role="alert">{signedNote}</p> : null}
+      {offerNote ? <p className="note">{offerNote}</p> : null}
       <ApplicationsCard applications={applications} note={applyNote} />
       {depositCard}
       {commissionCard}

@@ -1,6 +1,7 @@
 import { openBrandReportAction } from "@/app/brand-report-actions";
 import { openRecapEditorAction } from "@/app/brand-recap-actions";
-import { dealReviewLabel } from "@/lib/creator-deal-review";
+import { archiveOfferReviewAction } from "@/app/review-actions";
+import { dealReviewLabel, offerReviewStatus } from "@/lib/creator-deal-review";
 import { withBasePath } from "@/lib/format";
 import type { ExpiryAlert, UsageEndingRow } from "@/lib/usage";
 
@@ -89,6 +90,13 @@ export function OwnerSignals({
                 {review.creatorName} · {review.brand} · {review.offerLabel} · {dealReviewLabel(review.decision)}
                 {review.counterNote ? ` · ${review.counterNote}` : ""}
                 <span className="note"> · {review.contactEmail}</span>
+                {offerReviewStatus(review.decision) === "waiting" ? (
+                  <form action={archiveOfferReviewAction}>
+                    <input type="hidden" name="back" value="dashboard" />
+                    <input type="hidden" name="offerId" value={review.id} />
+                    <button className="btn ghost" type="submit">Archive</button>
+                  </form>
+                ) : null}
               </li>
             ))}
           </ul>

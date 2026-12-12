@@ -24,6 +24,12 @@ const DEAL_NOTICE_TEXT = {
   pass: "Creators don't pass on terms from here.",
   waiting: "This offer is not on your list yet.",
   brandEmail: "This offer has no brand email yet.",
+  windowRole: "Only Kamron can change a deal's posting window.",
+  soon: "Pick a post date at least 3 days out, or turn on open posting.",
+  stale: "This date has passed. Set a new post date or open posting before the creator can see it.",
+  card: "That offer card is not on the list.",
+  cardRole: "Only Kamron can archive an offer card.",
+  before: "Use a date like 2026-12-01.",
 } as const;
 
 export const DEAL_NOTICE_NOTES: Record<string, string> = {

@@ -13,6 +13,7 @@ import { dealNoticeNote, dealNoticeSpecific } from "@/lib/deal-notice-notes";
 import { promoErrorNote } from "@/lib/promo-notes";
 import { promoViewsForDeals } from "@/lib/promo-visuals";
 import { ensureDealDeposit } from "@/lib/brand-deposits";
+import { sweepExpiredDeals } from "@/lib/deal-window";
 import { depositErrorNote } from "@/lib/deposit-notes";
 
 export default async function DealPage({
@@ -24,6 +25,7 @@ export default async function DealPage({
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const portal = await loadPortal(query.creator ?? null);
+  await sweepExpiredDeals(portal.db);
   await ensureDealDeposit(portal.db, id);
   const creatorNotices = portal.viewer.role === "creator" && portal.viewer.creatorId
     ? await listUnreadCreatorNotices(portal.db, portal.viewer.creatorId)
@@ -87,6 +89,9 @@ export default async function DealPage({
       {query.rate === "confirmed" ? <p className="note">Rate confirmed. Nothing was paid.</p> : null}
       {dealNoticeNote(query.rateError) ? <p className="private-note">{dealNoticeNote(query.rateError)}</p> : null}
       {query.dates === "saved" ? <p className="note">Dates saved. Nothing was emailed or paid.</p> : null}
+      {query.dates === "reopened" ? <p className="note">Back on her list. She can upload. Nothing was emailed.</p> : null}
+      {query.dates === "flexible" ? <p className="note">Open posting is on. She can upload on her own time. Nothing was emailed.</p> : null}
+      {query.dates === "archived" ? <p className="note">Archived. The creator cannot see this deal.</p> : null}
       {dealNoticeNote(query.datesError) ? <p className="private-note">{dealNoticeNote(query.datesError)}</p> : null}
       {stageSpecific ? <p className="private-note">{stageSpecific}</p> : null}
       {interestSpecific ? <p className="private-note">{interestSpecific}</p> : null}

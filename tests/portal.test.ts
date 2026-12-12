@@ -5528,7 +5528,7 @@ test("owner review, rate confirm, upload deadline, and reply drafts leave creato
       workflowStage: "offer_received",
       visibleToCreator: true,
       kamronNotes: "internal quote 424242",
-      postDate: "2026-11-20",
+      postDate: "2027-11-20",
     }],
   });
   assert.equal(queued.status, 200);
@@ -5545,7 +5545,7 @@ test("owner review, rate confirm, upload deadline, and reply drafts leave creato
     dealId: "review-sync",
     actorRole: "admin",
     brand: "Review Soap Co",
-    postDate: "2026-11-20",
+    postDate: "2027-11-20",
     kamronNotes: "keep private",
     productRequired: false,
     rushRevision: true,
@@ -5560,7 +5560,7 @@ test("owner review, rate confirm, upload deadline, and reply drafts leave creato
   assert.equal(creatorDeal?.visibleToCreator, true);
   assert.equal(creatorDeal?.brand, "Review Soap Co");
   assert.equal(creatorDeal?.workflowStage, "offer_shared");
-  assert.equal(creatorDeal?.uploadDue, "2026-11-17");
+  assert.equal(creatorDeal?.uploadDue, "2027-11-17");
   assert.equal(creatorDeal?.rushRevision, true);
   assert.equal(creatorDeal?.brandReplyDraft, null);
   assert.equal(creatorDeal?.reviewStatus, null);

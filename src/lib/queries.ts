@@ -93,7 +93,7 @@ function toCreator(row: typeof creators.$inferSelect): CreatorProfile {
   };
 }
 
-function toSummary(row: Pick<typeof deals.$inferSelect, "id" | "creatorId" | "brand" | "subtitle" | "status" | "amountDisplay" | "chipsJson" | "nextStep" | "visibleToCreator" | "needsCreator" | "isSeed" | "uploadEnabled" | "earningsChipText" | "earningsChipTone" | "pipelineCents" | "pipelineName" | "sortOrder" | "workflowStage" | "updatedAt" | "postDate" | "rushRevision">, creatorName: string): DealSummary {
+function toSummary(row: Pick<typeof deals.$inferSelect, "id" | "creatorId" | "brand" | "subtitle" | "status" | "amountDisplay" | "chipsJson" | "nextStep" | "visibleToCreator" | "needsCreator" | "isSeed" | "uploadEnabled" | "earningsChipText" | "earningsChipTone" | "pipelineCents" | "pipelineName" | "sortOrder" | "workflowStage" | "updatedAt" | "postDate" | "rushRevision" | "deadlineReview" | "postingFlexible" | "expiryReason" | "proposedPostDate" | "proposedFlexible">, creatorName: string): DealSummary {
   return {
     id: row.id,
     creatorId: row.creatorId,
@@ -119,6 +119,11 @@ function toSummary(row: Pick<typeof deals.$inferSelect, "id" | "creatorId" | "br
     uploadDue: uploadDueDate(row.postDate),
     deadlineFlag: deadlineFlag(row.postDate, row.workflowStage),
     rushRevision: row.rushRevision,
+    deadlineReview: row.deadlineReview,
+    postingFlexible: row.postingFlexible,
+    expiryReason: row.expiryReason,
+    proposedPostDate: row.proposedPostDate,
+    proposedFlexible: row.proposedFlexible,
   };
 }
 
@@ -272,6 +277,11 @@ export async function listDealsForViewer(db: PortalDb, viewer: Viewer, creatorId
     updatedAt: deals.updatedAt,
     postDate: deals.postDate,
     rushRevision: deals.rushRevision,
+    deadlineReview: deals.deadlineReview,
+    postingFlexible: deals.postingFlexible,
+    expiryReason: deals.expiryReason,
+    proposedPostDate: deals.proposedPostDate,
+    proposedFlexible: deals.proposedFlexible,
   }).from(deals).orderBy(asc(deals.sortOrder), asc(deals.brand));
   return rows
     .filter((row) => {
