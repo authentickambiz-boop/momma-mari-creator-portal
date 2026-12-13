@@ -564,6 +564,25 @@ a.deal, button.deal, a.card { max-width: 100%; }
 .upload.done { border-color: var(--sage); background: var(--sage-l); }
 .upload.idle { cursor: pointer; }
 .upload.off { cursor: default; opacity: 0.7; }
+.draft-received { text-align: left; margin-top: 12px; }
+.draft-received > b { display: block; margin-bottom: 4px; }
+.draft-video { position: relative; margin: 8px 0 4px; }
+.draft-video video {
+  width: 100%;
+  max-height: 420px;
+  border-radius: 12px;
+  background: #1c1917;
+  display: block;
+}
+.draft-video video.standby {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
 
 .btn {
   display: inline-flex;

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import {
   analyticsDaily,
@@ -160,6 +160,11 @@ function toDraft(row: typeof drafts.$inferSelect): DraftView {
     status: row.status,
     gmailThreadId: row.gmailThreadId,
     uploadedAt: row.uploadedAt,
+    mediaStored: row.mediaStored,
+    uploadError: row.uploadError,
+    previewUrl: row.mediaStored && row.status !== "uploading"
+      ? `/api/deals/${row.dealId}/drafts/${row.id}/media`
+      : null,
     isSeed: row.isSeed,
     review: null,
     safety: [],
@@ -567,15 +572,30 @@ export function summarizeAnalytics(daily: DailyMetric[], posts: PostMetric[]) {
   };
 }
 
-export async function listDraftsSince(db: PortalDb, since: string | null, includeSeed: boolean) {
-  const filters = [ne(drafts.status, "uploading")];
-  if (since) filters.push(gt(drafts.uploadedAt, since));
+export async function listDraftsSince(
+  db: PortalDb,
+  since: string | null,
+  includeSeed: boolean,
+  includeUploading = false,
+) {
+  const filters = [];
+  if (!includeUploading) filters.push(ne(drafts.status, "uploading"));
+  if (since && includeUploading) {
+    const recent = or(
+      gt(drafts.uploadedAt, since),
+      and(eq(drafts.status, "uploading"), gt(drafts.createdAt, since)),
+    );
+    if (recent) filters.push(recent);
+  } else if (since) {
+    filters.push(gt(drafts.uploadedAt, since));
+  }
   if (!includeSeed) filters.push(eq(drafts.isSeed, false));
-  const rows = await db
-    .select()
-    .from(drafts)
-    .where(and(...filters))
-    .orderBy(desc(drafts.uploadedAt));
+  const order = includeUploading
+    ? desc(sql`coalesce(${drafts.uploadedAt}, ${drafts.createdAt})`)
+    : desc(drafts.uploadedAt);
+  const rows = filters.length
+    ? await db.select().from(drafts).where(and(...filters)).orderBy(order)
+    : await db.select().from(drafts).orderBy(order);
   const dealRows = rows.length
     ? await db.select().from(deals).where(inArray(deals.id, rows.map((row) => row.dealId)))
     : [];
@@ -600,6 +620,9 @@ export async function listDraftsSince(db: PortalDb, since: string | null, includ
       driveFileUrl: row.driveFileUrl,
       status: row.status,
       uploadedAt: row.uploadedAt,
+      createdAt: row.createdAt,
+      bytesReceived: row.bytesReceived,
+      uploadError: row.uploadError,
       isSeed: row.isSeed,
     };
   });
@@ -646,6 +669,8 @@ export async function insertDraft(
     status: input.status,
     gmailThreadId: input.gmailThreadId,
     uploadedAt: null,
+    mediaStored: false,
+    uploadError: null,
     isSeed: false,
     createdAt: timestamp,
   });
@@ -654,14 +679,32 @@ export async function insertDraft(
 export async function markDraftProgress(
   db: PortalDb,
   draftId: string,
-  input: { bytesReceived: number; status?: string; driveFileId?: string | null; driveFileUrl?: string | null },
+  input: {
+    bytesReceived: number;
+    status?: string;
+    driveFileId?: string | null;
+    driveFileUrl?: string | null;
+    mediaStored?: boolean;
+  },
 ) {
-  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived };
+  let uploadedAt: string | null = null;
+  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived, uploadError: null };
   if (input.status) {
     patch.status = input.status;
-    if (input.status !== "uploading") patch.uploadedAt = nowIso();
+    if (input.status !== "uploading") {
+      uploadedAt = nowIso();
+      patch.uploadedAt = uploadedAt;
+    }
   }
   if (input.driveFileId !== undefined) patch.driveFileId = input.driveFileId;
   if (input.driveFileUrl !== undefined) patch.driveFileUrl = input.driveFileUrl;
+  if (input.mediaStored !== undefined) patch.mediaStored = input.mediaStored;
   await db.update(drafts).set(patch).where(eq(drafts.id, draftId));
+  return { uploadedAt };
+}
+
+/** Remember why a draft is still "uploading" so a refresh and the bot can show it. */
+export async function noteDraftUploadError(db: PortalDb, draftId: string, message: string) {
+  const uploadError = message.replace(/\s+/g, " ").trim().slice(0, 400);
+  await db.update(drafts).set({ uploadError }).where(eq(drafts.id, draftId));
 }
