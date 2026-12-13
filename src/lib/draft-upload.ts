@@ -7,6 +7,7 @@ import { forwardChunk } from "./drive";
 import { logPortalError } from "./portal-error";
 import { getDealAccessRow, getDraftRow, markDraftProgress, noteDraftUploadError } from "./queries";
 import type { Viewer } from "./types";
+import { canSeeDeal } from "./authz";
 import { assertCanUpload, parseContentRange, validateChunk } from "./uploads";
 import { onDraftSubmitted } from "./video-review";
 
@@ -34,7 +35,7 @@ async function completeBody(
     .where(eq(draftSafetyFlags.draftId, draft.id));
   return {
     status: "complete",
-    confirmation: "Upload received",
+    confirmation: "Upload complete",
     mode,
     draftId: draft.id,
     version: draft.version,
@@ -47,6 +48,31 @@ async function completeBody(
     gmailThreadId: draft.gmailThreadId,
     ...extra,
   };
+}
+
+/** The phone gave up (timeout or a dropped connection). Log it and keep the row in "uploading". */
+export async function reportDraftUploadStall(
+  db: PortalDb,
+  viewer: Viewer | null,
+  input: { dealId: string; draftId: string; reason: string },
+): Promise<DraftChunkResult> {
+  if (!viewer) return { status: 401, body: { error: "Sign in required." } };
+  const deal = await getDealAccessRow(db, input.dealId);
+  if (!deal || !canSeeDeal(viewer, deal)) {
+    return { status: 404, body: { error: "That deal isn't on your list." } };
+  }
+  const draft = await getDraftRow(db, input.draftId);
+  if (!draft || draft.dealId !== deal.id) {
+    return { status: 404, body: { error: "That upload isn't on this deal." } };
+  }
+  if (draft.status !== "uploading") {
+    return { status: 409, body: { error: "This upload already finished." } };
+  }
+  const reason = input.reason.replace(/\s+/g, " ").trim().slice(0, 180) || "client stall";
+  const ref = logPortalError("draft upload stalled", new Error(reason));
+  const message = `The upload didn't finish. Reference ${ref}. Nothing was sent for review. Try the video again.`;
+  await rememberUploadError(db, draft.id, message);
+  return { status: 500, body: { error: message } };
 }
 
 export async function receiveDraftChunk(

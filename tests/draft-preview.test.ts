@@ -6,9 +6,10 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import type { PortalDb } from "../src/db/index";
 import { buildDraftMediaResponse, resolveByteRange, setDraftMediaWriterForTests, streamDealDraft } from "../src/lib/draft-media";
-import { receiveDraftChunk } from "../src/lib/draft-upload";
+import { receiveDraftChunk, reportDraftUploadStall } from "../src/lib/draft-upload";
 import { upsertDeal } from "../src/lib/bot-api";
 import { getDealForViewer, getDraftRow, insertDraft, listDraftsSince, noteDraftUploadError } from "../src/lib/queries";
+import { formatUploadSize, uploadPercent, videoChoiceError } from "../src/lib/uploads";
 import { admin, abby, mariclare, openTestDb } from "./harness";
 
 function source(file: string) {
@@ -72,7 +73,7 @@ describe("draft video preview", { concurrency: 1 }, () => {
     });
     assert.equal(result.status, 200);
     assert.equal(result.body.status, "complete");
-    assert.equal(result.body.confirmation, "Upload received");
+    assert.equal(result.body.confirmation, "Upload complete");
     assert.equal(result.body.previewUrl, "/api/deals/preview-deal/drafts/preview-v1/media");
     assert.equal(result.body.filename, "v1-waterh.mp4");
     assert.equal(result.body.version, 1);
@@ -264,6 +265,51 @@ describe("draft video preview", { concurrency: 1 }, () => {
     assert.equal(row?.bytesReceived, 0);
   });
 
+  test("a phone timeout is logged with a reference and stays retryable", async () => {
+    await readyDeal(db, "preview-stall-phone");
+    await insertDraft(db, {
+      id: "preview-stall-phone-v1",
+      dealId: "preview-stall-phone",
+      version: 1,
+      filename: "IMG_2201.MOV",
+      mimeType: "video/quicktime",
+      sizeBytes: 500,
+      uploadSessionUrl: "demo://local",
+      driveFolderId: null,
+      gmailThreadId: null,
+      status: "uploading",
+    });
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      lines.push(args.map((part) => String(part)).join(" "));
+    };
+    try {
+      const result = await reportDraftUploadStall(db, mariclare, {
+        dealId: "preview-stall-phone",
+        draftId: "preview-stall-phone-v1",
+        reason: "timeout ya29.phone-secret",
+      });
+      assert.equal(result.status, 500);
+      assert.match(String(result.body.error), /Reference [0-9a-f]{8}/);
+      assert.match(String(result.body.error), /Try the video again/);
+      assert.equal(String(result.body.error).includes("ya29"), false);
+      assert.equal(lines.some((line) => line.includes("draft upload stalled") && line.includes("ref=")), true);
+      assert.equal(lines.some((line) => line.includes("ya29")), false);
+      const again = await reportDraftUploadStall(db, abby, {
+        dealId: "preview-stall-phone",
+        draftId: "preview-stall-phone-v1",
+        reason: "timeout",
+      });
+      assert.equal(again.status, 404);
+    } finally {
+      console.error = original;
+    }
+    const row = await getDraftRow(db, "preview-stall-phone-v1");
+    assert.equal(row?.status, "uploading");
+    assert.match(row?.uploadError ?? "", /Reference [0-9a-f]{8}/);
+  });
+
   test("byte ranges and the route wiring", () => {
     assert.deepEqual(resolveByteRange(null, 8), { kind: "full" });
     assert.deepEqual(resolveByteRange("bytes=0-1", 8), { kind: "partial", start: 0, end: 1 });
@@ -280,13 +326,29 @@ describe("draft video preview", { concurrency: 1 }, () => {
     assert.match(media, /logPortalError\("draft video stream"/);
     const chunk = source("src/app/api/deals/[id]/uploads/[draftId]/route.ts");
     assert.match(chunk, /receiveDraftChunk/);
+    assert.match(chunk, /reportDraftUploadStall/);
     assert.match(chunk, /logPortalError\("draft upload chunk"/);
     const start = source("src/app/api/deals/[id]/uploads/route.ts");
     assert.match(start, /logPortalError\("draft upload"/);
     const box = source("src/components/upload-box.tsx");
-    assert.match(box, /Upload received/);
+    assert.match(box, /Upload complete/);
     assert.match(box, /data-upload-error/);
+    assert.match(box, /data-upload-screen/);
     assert.match(box, /data-upload-stalled/);
+    assert.match(box, /multiple/);
+    assert.match(box, /upload\.onprogress/);
+    assert.match(box, /Uploading your video — keep this page open until it finishes/);
+    assert.match(box, /Saving to portal/);
+    assert.equal(box.includes(" hidden"), false);
+    assert.equal(videoChoiceError({ name: "IMG_2201.MOV", type: "", size: 1200 }), null);
+    assert.equal(videoChoiceError({ name: "clip.mov", type: "video/quicktime", size: 1200 }), null);
+    assert.match(videoChoiceError({ name: "photo.HEIC", type: "image/heic", size: 1200 }) ?? "", /isn't a video/);
+    assert.match(videoChoiceError({ name: "empty.mp4", type: "video/mp4", size: 0 }) ?? "", /empty/);
+    assert.match(videoChoiceError({ name: "huge.mp4", type: "video/mp4", size: 20 }, 10) ?? "", /larger than the portal allows/);
+    assert.equal(uploadPercent(0, 100), 0);
+    assert.equal(uploadPercent(50, 100), 50);
+    assert.equal(uploadPercent(100, 100), 100);
+    assert.equal(formatUploadSize(3 * 1024 * 1024), "3 MB");
     const player = source("src/components/draft-video.tsx");
     assert.match(player, /playsInline/);
     assert.match(player, /preload="metadata"/);
