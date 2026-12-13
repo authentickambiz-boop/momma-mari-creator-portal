@@ -137,6 +137,8 @@ export const drafts = sqliteTable("drafts", {
   status: text("status").notNull(),
   gmailThreadId: text("gmail_thread_id"),
   uploadedAt: text("uploaded_at"),
+  mediaStored: integer("media_stored", { mode: "boolean" }).notNull().default(false),
+  uploadError: text("upload_error"),
   isSeed: integer("is_seed", { mode: "boolean" }).notNull(),
   createdAt: text("created_at").notNull(),
 });

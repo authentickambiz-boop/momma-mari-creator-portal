@@ -111,6 +111,9 @@ export type DraftView = {
   status: string;
   gmailThreadId: string | null;
   uploadedAt: string | null;
+  mediaStored: boolean;
+  uploadError: string | null;
+  previewUrl: string | null;
   isSeed: boolean;
   review: { decision: string; note: string | null; actorEmail: string; createdAt: string } | null;
   safety: { kind: "school" | "house" | "location" | "name"; held: boolean }[];
