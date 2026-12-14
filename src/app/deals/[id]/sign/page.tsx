@@ -140,6 +140,7 @@ async function SignBody({
   const canCountersign = allowCountersign && role !== "creator" && Boolean(pending);
   const guardianLabel = signerIsMinor ? GUARDIAN_LABEL : kidsAges ? CONTENT_MINOR_LABEL : null;
   const viewedCreator = creatorQuery.startsWith("?creator=") ? creatorId : "";
+  const fileHref = withBasePath(`/api/deals/${dealId}/contracts/${contract.id}/file`);
 
   return (
     <div className="card">
@@ -151,7 +152,12 @@ async function SignBody({
       </p>
       {signerIsMinor ? <p className="note">A parent or guardian has to sign this contract. Kamron is flagged when they do.</p> : null}
       {pdf ? (
-        <iframe className="sign-frame" title={`${brand} contract`} src={withBasePath(`/api/deals/${dealId}/contracts/${contract.id}/file`)} />
+        <>
+          <iframe className="sign-frame" title={`${brand} contract`} src={fileHref} />
+          <p>
+            <a className="sign-pdf-link" href={fileHref} target="_blank" rel="noopener noreferrer">Open full PDF</a>
+          </p>
+        </>
       ) : (
         <p className="note">This file isn&apos;t a PDF we can show here. Upload a PDF, or upload the completed DocuSign copy.</p>
       )}
