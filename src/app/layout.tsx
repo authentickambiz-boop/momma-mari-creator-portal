@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { CSSProperties } from "react";
 import { headers } from "next/headers";
 import { Fraunces, Inter } from "next/font/google";
@@ -18,6 +18,11 @@ const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-int
 const fraunces = Fraunces({ subsets: ["latin"], display: "swap", variable: "--font-fraunces" });
 
 export const dynamic = "force-dynamic";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_SITE_URL || "https://www.mommamari.com"),
