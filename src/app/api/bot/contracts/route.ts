@@ -46,5 +46,6 @@ export async function POST(request: Request) {
     signingFormat: result.signingFormat,
     sha256: result.sha256,
     workflowStage: result.workflowStage,
+    driveNotice: result.driveNotice,
   }, { status: 201 });
 }

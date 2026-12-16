@@ -20,7 +20,9 @@ import {
 import { firstEmail } from "./creator-interest";
 import { setDealStage } from "./deal-stage";
 import { assertStaffAccess, assignedManagersByCreator, staffHistoryRole } from "./managers";
-import { driveConfigured, prepareContractsFolder, uploadDriveFile } from "./drive";
+import { contractDriveAbortError, contractDriveKeptCode, contractErrorCode } from "./contract-notes";
+import { logContractUpload } from "./contract-upload-log";
+import { classifyDriveError, driveConfigured, driveFailureIsTransient, prepareContractsFolder, uploadDriveFile } from "./drive";
 import { nowIso } from "./format";
 
 type Result<T> = { ok: true } & T | { ok: false; status: number; error: string };
@@ -79,6 +81,69 @@ function blocked(stage: string | null) {
   return { ok: false as const, status: 409, error: PAST_CONTRACT_ERROR };
 }
 
+function refuseContract(dealId: string, step: string, status: number, error: string) {
+  logContractUpload({ route: "saveContract", dealId, step, code: contractErrorCode(error), error });
+  return { ok: false as const, status, error };
+}
+
+/** Portal row cap. A larger file exists only in Drive, so a Drive failure must not leave an empty contract. */
+const PORTAL_CONTRACT_FILE_BYTES = 1_000_000;
+
+async function copyContractOntoDrive(
+  db: PortalDb,
+  deal: { id: string; brand: string; driveFolderId: string | null; creatorId: string },
+  creatorFolderId: string | null,
+  version: number,
+  filename: string,
+  mimeType: string,
+  bytes: Uint8Array,
+) {
+  let folderId: string | null = null;
+  let last = classifyDriveError(new Error("Drive did not store the contract."));
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      if (!folderId) {
+        folderId = await prepareContractsFolder(db, {
+          id: deal.id,
+          brand: deal.brand,
+          driveFolderId: deal.driveFolderId,
+          creatorFolderId,
+        });
+      }
+      const uploaded = await uploadDriveFile({
+        folderId,
+        filename: `v${version} ${filename}`,
+        mimeType,
+        bytes,
+      });
+      if (attempt > 1) {
+        logContractUpload({
+          route: "saveContract",
+          dealId: deal.id,
+          step: "drive-retry",
+          code: "recovered",
+          error: "Drive copy succeeded after a retry.",
+        });
+      }
+      return { ok: true as const, driveFolderId: folderId, driveFileId: uploaded.fileId, driveFileUrl: uploaded.fileUrl };
+    } catch (error) {
+      last = classifyDriveError(error);
+      logContractUpload({
+        route: "saveContract",
+        dealId: deal.id,
+        step: attempt === 1 ? "drive-copy" : "drive-retry",
+        code: last.code,
+        google: last.google,
+        status: last.status,
+        error,
+      });
+      if (attempt === 1 && driveFailureIsTransient(last.code)) continue;
+      return { ok: false as const, failure: last };
+    }
+  }
+  return { ok: false as const, failure: last };
+}
+
 async function nextVersion(db: PortalDb, dealId: string) {
   const rows = await db.select({ version: contracts.version }).from(contracts).where(eq(contracts.dealId, dealId));
   return rows.reduce((max, row) => Math.max(max, row.version), 0) + 1;
@@ -99,12 +164,12 @@ export async function saveContract(
     actorEmail: string;
     actorRole: string;
   },
-): Promise<Result<{ id: string; version: number; signingFormat: SigningFormat; sha256: string | null; workflowStage: string | null }>> {
+): Promise<Result<{ id: string; version: number; signingFormat: SigningFormat; sha256: string | null; workflowStage: string | null; driveNotice: string | null }>> {
   if (input.actorRole !== "admin" && input.actorRole !== "bot" && input.actorRole !== "manager") {
-    return { ok: false, status: 403, error: "You can't upload a contract." };
+    return refuseContract(input.dealId, "role", 403, "You can't upload a contract.");
   }
   const deal = await loadDeal(db, input.dealId);
-  if (!deal) return { ok: false, status: 404, error: "Deal not found." };
+  if (!deal) return refuseContract(input.dealId, "deal", 404, "Deal not found.");
   if (input.actorRole === "manager") {
     const allowed = await assertStaffAccess(db, {
       actorEmail: input.actorEmail,
@@ -112,7 +177,7 @@ export async function saveContract(
       creatorId: deal.creatorId,
       permission: "contract",
     });
-    if (!allowed.ok) return allowed;
+    if (!allowed.ok) return refuseContract(deal.id, "access", allowed.status, allowed.error);
   }
   let closed = blocked(deal.workflowStage);
   if (closed && deal.workflowStage === "signed_by_creator") {
@@ -122,7 +187,7 @@ export async function saveContract(
       .where(and(eq(contractSignatures.dealId, deal.id), eq(contractSignatures.status, "pending_countersign")));
     if (waiting.length > 0) closed = null;
   }
-  if (closed) return closed;
+  if (closed) return refuseContract(deal.id, "closed", closed.status, closed.error);
 
   const filename = basename(input.filename);
   const mimeType = input.mimeType?.trim() || "application/octet-stream";
@@ -143,29 +208,30 @@ export async function saveContract(
   let driveFileId = clean(input.driveFileId);
   let driveFileUrl = clean(input.driveFileUrl);
   let driveFolderId: string | null = null;
+  let driveNotice: string | null = null;
+  const portalCopy = Boolean(bytes && bytes.byteLength > 0 && bytes.byteLength <= PORTAL_CONTRACT_FILE_BYTES);
+  const shouldCopy = !driveFileId && Boolean(bytes && bytes.byteLength > 0) && driveConfigured();
+  const creatorRows = shouldCopy ? await db.select().from(creators).where(eq(creators.id, deal.creatorId)) : [];
+  const creatorFolderId = creatorRows[0]?.driveFolderId ?? null;
 
-  if (!driveFileId && bytes && bytes.byteLength > 0 && driveConfigured()) {
-    const creatorRows = await db.select().from(creators).where(eq(creators.id, deal.creatorId));
-    const creator = creatorRows[0];
-    try {
-      driveFolderId = await prepareContractsFolder(db, {
-        id: deal.id,
-        brand: deal.brand,
-        driveFolderId: deal.driveFolderId,
-        creatorFolderId: creator?.driveFolderId ?? null,
+  // Files over 1 MB are not stored on the portal. Drive has to succeed before the row is written.
+  if (shouldCopy && !portalCopy && bytes) {
+    const copied = await copyContractOntoDrive(db, deal, creatorFolderId, version, filename, mimeType, bytes);
+    if (!copied.ok) {
+      logContractUpload({
+        route: "saveContract",
+        dealId: deal.id,
+        step: "drive-abort",
+        code: copied.failure.code,
+        google: copied.failure.google,
+        status: copied.failure.status,
+        error: copied.failure.message,
       });
-      const uploaded = await uploadDriveFile({
-        folderId: driveFolderId,
-        filename: `v${version} ${filename}`,
-        mimeType,
-        bytes,
-      });
-      driveFileId = uploaded.fileId;
-      driveFileUrl = uploaded.fileUrl;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Drive did not store the contract.";
-      return { ok: false, status: 502, error: message };
+      return { ok: false, status: 502, error: contractDriveAbortError(copied.failure.code) };
     }
+    driveFolderId = copied.driveFolderId;
+    driveFileId = copied.driveFileId;
+    driveFileUrl = copied.driveFileUrl;
   }
 
   const timestamp = nowIso();
@@ -208,6 +274,27 @@ export async function saveContract(
     .set({ status: "void", voidedAt: timestamp })
     .where(and(eq(contractSignatures.dealId, deal.id), inArray(contractSignatures.status, ["requested", "pending_countersign"])));
 
+  if (shouldCopy && portalCopy && bytes) {
+    const copied = await copyContractOntoDrive(db, deal, creatorFolderId, version, filename, mimeType, bytes);
+    if (copied.ok) {
+      driveFolderId = copied.driveFolderId;
+      driveFileId = copied.driveFileId;
+      driveFileUrl = copied.driveFileUrl;
+      await db.update(contracts).set({ driveFileId, driveFileUrl, driveFolderId }).where(eq(contracts.id, id));
+    } else {
+      driveNotice = contractDriveKeptCode(copied.failure.code);
+      logContractUpload({
+        route: "saveContract",
+        dealId: deal.id,
+        step: "drive-keep",
+        code: driveNotice,
+        google: copied.failure.google,
+        status: copied.failure.status,
+        error: copied.failure.message,
+      });
+    }
+  }
+
   const toStage = version === 1 ? "contract_received" : "revised_contract";
   const moved = await setDealStage(db, {
     dealId: deal.id,
@@ -216,8 +303,21 @@ export async function saveContract(
     actorRole: staffHistoryRole(input.actorRole),
     note: `Contract v${version} uploaded.`,
   });
-  if (!moved.ok) return { ok: false, status: moved.status, error: moved.error };
-  return { ok: true, id, version, signingFormat, sha256, workflowStage: moved.workflowStage };
+  if (!moved.ok) {
+    logContractUpload({
+      route: "saveContract",
+      dealId: deal.id,
+      step: "stage",
+      code: "stage",
+      error: moved.error,
+    });
+    return {
+      ok: false,
+      status: moved.status,
+      error: "The contract file is saved, but the deal stage did not move. Refresh this page before you upload it again.",
+    };
+  }
+  return { ok: true, id, version, signingFormat, sha256, workflowStage: moved.workflowStage, driveNotice };
 }
 
 export async function saveChecklist(

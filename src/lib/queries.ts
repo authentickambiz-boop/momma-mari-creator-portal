@@ -5,6 +5,7 @@ import {
   analyticsPosts,
   creators,
   contractChecks,
+  contractFiles,
   contractSignatures,
   contracts,
   dealStageEvents,
@@ -331,9 +332,12 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
   const visible = viewer.role === "creator" ? contractRows.filter((row) => row.status === "approved") : contractRows;
   if (visible.length === 0) return [];
   const checklist = seesChecklist(viewer);
+  const ids = visible.map((row) => row.id);
   const checkRows = checklist
-    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, visible.map((row) => row.id)))
+    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, ids))
     : [];
+  const fileRows = await db.select({ contractId: contractFiles.contractId }).from(contractFiles).where(inArray(contractFiles.contractId, ids));
+  const stored = new Set(fileRows.map((row) => row.contractId));
   return visible.map((row) => ({
     id: row.id,
     version: row.version,
@@ -349,6 +353,7 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
     uploadedBy: row.uploadedBy,
     createdAt: row.createdAt,
     approvalId: checklist ? row.approvalId : null,
+    portalFile: stored.has(row.id),
     checks: checklist
       ? CONTRACT_CHECKS.map((item) => {
           const saved = checkRows.find((check) => check.contractId === row.id && check.item === item.id);
