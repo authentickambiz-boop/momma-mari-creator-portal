@@ -14,6 +14,7 @@ import { safetyErrorNote } from "@/lib/safety-notes";
 import { safetyLabel } from "@/lib/safety-shared";
 import { signerErrorNote } from "@/lib/signer-notes";
 import { creatorStageMessage, sideStages, stageAdminLabel, stageShortLabel, trackStages } from "@/lib/stages";
+import { DealList } from "./deal-list";
 import { PromoSourceForm } from "./promo-source-form";
 import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
@@ -93,46 +94,16 @@ export function DealBoard({
   return (
     <div className={showDetail ? "grid showdetail" : "grid"} id="dealGrid">
       <DealLivePulse />
-      <div className="list">
-        <div className="sec-title">Your deals</div>
-        {deals.length === 0 ? (
-          <div className="card empty-state">
-            {emptyCopy ? <p className="note empty">{emptyCopy}</p> : (
-              <>
-                <b>No deals on your list yet.</b>
-                <p className="note">When a brand says yes, Kamron turns the deal on here. Negotiation notes stay off this page until then.</p>
-              </>
-            )}
-          </div>
-        ) : (
-          deals.map((deal) => (
-            <Link key={deal.id} href={`/deals/${deal.id}${creatorQuery}`} className={selected?.id === deal.id ? "deal on" : "deal"} data-deal-id={deal.id}>
-              <PromoVisual visual={visuals[deal.id]?.choice ?? null} brand={deal.brand} compact showCheck={isOwner} linkSource={false} />
-              <div className="top">
-                <span className="name">{deal.brand}</span>
-                <span className="amt">{deal.amountDisplay}</span>
-              </div>
-              <div className="note">{creatorQuery.includes("all") ? `${deal.creatorName} · ` : ""}{deal.subtitle}</div>
-              <Chips chips={deal.chips} />
-              {deal.workflowStage ? <div className="note" data-live-stage>{stageShortLabel(deal.workflowStage)}</div> : null}
-              {deal.uploadDue ? (
-                <div className="next" data-upload-due>
-                  Upload due {shortDate(deal.uploadDue)}
-                  {deal.deadlineFlag === "overdue" ? " · Overdue" : deal.deadlineFlag === "reminder" ? " · Due soon" : ""}
-                </div>
-              ) : null}
-              {deal.postDate ? <div className="note">Brand post date {shortDate(deal.postDate) || deal.postDate}</div> : null}
-              {deal.rushRevision ? <div className="callout">Rush revision</div> : null}
-              <div className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</div>
-              {deal.nextStep ? <div className="next">→ {deal.nextStep}</div> : null}
-            </Link>
-          ))
-        )}
-        {listNote ? <p className="note">{listNote}</p> : null}
-        {deals.some((deal) => deal.isSeed) ? (
-          <p className="note">Seed data. These deals were loaded from the Oct 17, 2026 mockup. Deals the bot adds later are not marked seed.</p>
-        ) : null}
-      </div>
+      <DealList
+        deals={deals}
+        selectedId={selected?.id ?? null}
+        creatorQuery={creatorQuery}
+        isOwner={isOwner}
+        creatorFirst={canSign}
+        listNote={listNote}
+        emptyCopy={emptyCopy}
+        visuals={visuals}
+      />
       <div className="detail card" data-deal-detail={selected?.id ?? ""}>
         {selected ? (
           <DealDetailView
