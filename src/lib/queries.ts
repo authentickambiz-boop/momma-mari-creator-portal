@@ -12,6 +12,7 @@ import {
   deals,
   drafts,
   inboxItems,
+  portalErrors,
   livePosts,
   payments,
   revisions,
@@ -707,4 +708,42 @@ export async function markDraftProgress(
 export async function noteDraftUploadError(db: PortalDb, draftId: string, message: string) {
   const uploadError = message.replace(/\s+/g, " ").trim().slice(0, 400);
   await db.update(drafts).set({ uploadError }).where(eq(drafts.id, draftId));
+}
+
+export async function setDraftDriveSession(
+  db: PortalDb,
+  draftId: string,
+  input: { uploadSessionUrl: string; driveFolderId: string | null },
+) {
+  await db
+    .update(drafts)
+    .set({ uploadSessionUrl: input.uploadSessionUrl, driveFolderId: input.driveFolderId })
+    .where(eq(drafts.id, draftId));
+}
+
+export async function insertPortalError(
+  db: PortalDb,
+  input: { ref: string; route: string; label: string; message: string; createdAt: string },
+) {
+  await db.insert(portalErrors).values({
+    id: crypto.randomUUID(),
+    ref: input.ref,
+    route: input.route,
+    label: input.label,
+    message: input.message,
+    createdAt: input.createdAt,
+  });
+}
+
+export async function listPortalErrors(db: PortalDb, ref?: string | null) {
+  const rows = ref
+    ? await db.select().from(portalErrors).where(eq(portalErrors.ref, ref)).orderBy(desc(portalErrors.createdAt))
+    : await db.select().from(portalErrors).orderBy(desc(portalErrors.createdAt));
+  return rows.slice(0, 50).map((row) => ({
+    ref: row.ref,
+    route: row.route,
+    label: row.label,
+    message: row.message,
+    createdAt: row.createdAt,
+  }));
 }

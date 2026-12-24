@@ -3,12 +3,27 @@ import type { PortalDb } from "@/db";
 import { draftSafetyFlags } from "@/db/schema";
 import { creatorFilmingBlocked } from "./brand-deposits";
 import { draftMediaSize, draftPreviewUrl, saveDraftMediaChunk } from "./draft-media";
-import { forwardChunk } from "./drive";
-import { logPortalError } from "./portal-error";
-import { getDealAccessRow, getDraftRow, markDraftProgress, noteDraftUploadError } from "./queries";
+import { driveConfigured, forwardChunk, openResumableSession, prepareDriveFolder } from "./drive";
+import {
+  logPortalError,
+  recordPortalError,
+  uploadFinishFailureMessage,
+  uploadStartFailureMessage,
+} from "./portal-error";
+import {
+  findCreatorById,
+  getDealAccessRow,
+  getDraftRow,
+  insertDraft,
+  markDraftProgress,
+  nextDraftVersion,
+  noteDraftUploadError,
+  setDraftDriveSession,
+} from "./queries";
+import { recordDraftSafety } from "./safety";
 import type { Viewer } from "./types";
 import { canSeeDeal } from "./authz";
-import { assertCanUpload, parseContentRange, validateChunk } from "./uploads";
+import { allowedVideoType, assertCanUpload, chunkSizeBytes, maxUploadBytes, parseContentRange, safeFilename, validateChunk } from "./uploads";
 import { onDraftSubmitted } from "./video-review";
 
 export type DraftChunkResult = { status: number; body: Record<string, unknown> };
@@ -50,6 +65,107 @@ async function completeBody(
   };
 }
 
+export type StartDraftInput = {
+  filename?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  caption?: string;
+  locationTag?: string;
+};
+
+/** Open a draft row, then a Drive session when Drive is configured. */
+export async function startDraftUpload(
+  db: PortalDb,
+  viewer: Viewer | null,
+  dealId: string,
+  body: StartDraftInput | null,
+): Promise<DraftChunkResult> {
+  if (!viewer) return { status: 401, body: { error: "Sign in required." } };
+  let draftId: string | null = null;
+  try {
+    const deal = await getDealAccessRow(db, dealId);
+    if (!deal) return { status: 404, body: { error: "That deal isn't on your list." } };
+    const allowed = assertCanUpload(viewer, deal);
+    if (!allowed.ok) return { status: allowed.status, body: { error: allowed.error } };
+    const filming = await creatorFilmingBlocked(db, deal.id, viewer.role);
+    if (filming) return { status: filming.status, body: { error: filming.error } };
+
+    if (!body || typeof body.filename !== "string" || typeof body.sizeBytes !== "number") {
+      return { status: 400, body: { error: "filename and sizeBytes are required." } };
+    }
+    const mimeType = typeof body.mimeType === "string" ? body.mimeType : "video/mp4";
+    if (!allowedVideoType(mimeType)) return { status: 400, body: { error: "Upload a video file." } };
+    if (body.sizeBytes <= 0 || body.sizeBytes > maxUploadBytes()) {
+      return { status: 400, body: { error: "That file is empty or larger than the portal allows." } };
+    }
+
+    const creator = await findCreatorById(db, deal.creatorId);
+    const version = await nextDraftVersion(db, deal.id);
+    const filename = `v${version}-${safeFilename(body.filename)}`;
+    draftId = crypto.randomUUID();
+    let mode: "drive" | "demo" = "demo";
+    let folderId: string | null = deal.driveFolderId;
+
+    await insertDraft(db, {
+      id: draftId,
+      dealId: deal.id,
+      version,
+      filename,
+      mimeType,
+      sizeBytes: body.sizeBytes,
+      uploadSessionUrl: "demo://local",
+      driveFolderId: folderId,
+      gmailThreadId: deal.gmailThreadId,
+      status: "uploading",
+    });
+
+    if (driveConfigured()) {
+      folderId = await prepareDriveFolder(db, {
+        id: deal.id,
+        brand: deal.brand,
+        driveFolderId: deal.driveFolderId,
+        creatorFolderId: creator?.driveFolderId ?? null,
+      });
+      const sessionUrl = await openResumableSession({ folderId, filename, mimeType, sizeBytes: body.sizeBytes });
+      await setDraftDriveSession(db, draftId, { uploadSessionUrl: sessionUrl, driveFolderId: folderId });
+      mode = "drive";
+    }
+
+    const safety = await recordDraftSafety(db, {
+      draftId,
+      dealId: deal.id,
+      filename,
+      caption: typeof body.caption === "string" ? body.caption : null,
+      locationTag: typeof body.locationTag === "string" ? body.locationTag : null,
+    });
+
+    return {
+      status: 200,
+      body: {
+        draftId,
+        version,
+        filename,
+        mode,
+        chunkBytes: chunkSizeBytes(),
+        held: safety.kinds.length > 0,
+        safetyKinds: safety.kinds,
+      },
+    };
+  } catch (error) {
+    const recorded = await recordPortalError(db, {
+      route: `POST /api/deals/${dealId}/uploads`,
+      label: "draft upload",
+      error,
+    });
+    const driveFailure = /Drive|invalid_grant|unauthorized_client|invalid_client|credential|folder/i.test(
+      error instanceof Error ? error.message : String(error ?? ""),
+    );
+    const message = uploadStartFailureMessage(recorded.cause, recorded.ref);
+    if (draftId) await rememberUploadError(db, draftId, message);
+    return { status: driveFailure ? 502 : 500, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
+  }
+}
+
 /** The phone gave up (timeout or a dropped connection). Log it and keep the row in "uploading". */
 export async function reportDraftUploadStall(
   db: PortalDb,
@@ -69,10 +185,14 @@ export async function reportDraftUploadStall(
     return { status: 409, body: { error: "This upload already finished." } };
   }
   const reason = input.reason.replace(/\s+/g, " ").trim().slice(0, 180) || "client stall";
-  const ref = logPortalError("draft upload stalled", new Error(reason));
-  const message = `The upload didn't finish. Reference ${ref}. Nothing was sent for review. Try the video again.`;
+  const recorded = await recordPortalError(db, {
+    route: `POST /api/deals/${input.dealId}/uploads/${input.draftId}`,
+    label: "draft upload stalled",
+    error: new Error(reason),
+  });
+  const message = uploadFinishFailureMessage("The phone stopped sending the video.", recorded.ref);
   await rememberUploadError(db, draft.id, message);
-  return { status: 500, body: { error: message } };
+  return { status: 500, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
 }
 
 export async function receiveDraftChunk(
@@ -105,27 +225,48 @@ export async function receiveDraftChunk(
     return { status: 409, body: { error: check.error, expectedStart: check.expectedStart } };
   }
 
+  const driveSession = Boolean(draft.uploadSessionUrl && draft.uploadSessionUrl !== "demo://local");
+  let stored = false;
   try {
-    await saveDraftMediaChunk(draft.id, range.start, input.bytes);
+    stored = await saveDraftMediaChunk(draft.id, range.start, input.bytes);
   } catch (error) {
-    const ref = logPortalError("draft video save", error);
-    const message = `We couldn't save that video. Reference ${ref}. Try the file again. Nothing was sent for review.`;
+    const recorded = await recordPortalError(db, {
+      route: `PUT /api/deals/${input.dealId}/uploads/${input.draftId}`,
+      label: "draft video save",
+      error,
+    });
+    const message = `We couldn't save that video. ${recorded.cause} Reference ${recorded.ref}. Try the file again. Nothing was sent for review.`;
     await rememberUploadError(db, draft.id, message);
-    return { status: 500, body: { error: message } };
+    return { status: 500, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
   }
 
-  if (check.complete) {
+  if (!stored && !driveSession) {
+    const recorded = await recordPortalError(db, {
+      route: `PUT /api/deals/${input.dealId}/uploads/${input.draftId}`,
+      label: "draft video save",
+      error: new Error("No writable draft storage is available on this server."),
+    });
+    const message = `We couldn't save that video. ${recorded.cause} Reference ${recorded.ref}. Try the file again. Nothing was sent for review.`;
+    await rememberUploadError(db, draft.id, message);
+    return { status: 500, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
+  }
+
+  if (check.complete && stored) {
     const size = await draftMediaSize(draft.id);
     if (size !== draft.sizeBytes) {
-      const ref = logPortalError("draft video size", new Error(`stored ${size ?? "missing"} of ${draft.sizeBytes} for ${draft.id}`));
-      const message = `The saved video looks incomplete. Reference ${ref}. Try the file again. Nothing was sent for review.`;
+      const recorded = await recordPortalError(db, {
+        route: `PUT /api/deals/${input.dealId}/uploads/${input.draftId}`,
+        label: "draft video size",
+        error: new Error(`stored ${size ?? "missing"} of ${draft.sizeBytes} for ${draft.id}`),
+      });
+      const message = `The saved video looks incomplete. Reference ${recorded.ref}. Try the file again. Nothing was sent for review.`;
       await rememberUploadError(db, draft.id, message);
-      return { status: 500, body: { error: message } };
+      return { status: 500, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
     }
   }
 
   const received = range.end + 1;
-  if (draft.uploadSessionUrl && draft.uploadSessionUrl !== "demo://local") {
+  if (driveSession && draft.uploadSessionUrl) {
     try {
       const result = await forwardChunk({
         sessionUrl: draft.uploadSessionUrl,
@@ -155,10 +296,14 @@ export async function receiveDraftChunk(
         }),
       };
     } catch (error) {
-      const ref = logPortalError("draft drive chunk", error);
-      const message = `The upload didn't finish. Reference ${ref}. Nothing was sent for review. Try the video again.`;
+      const recorded = await recordPortalError(db, {
+        route: `PUT /api/deals/${input.dealId}/uploads/${input.draftId}`,
+        label: "draft drive chunk",
+        error,
+      });
+      const message = uploadFinishFailureMessage(recorded.cause, recorded.ref);
       await rememberUploadError(db, draft.id, message);
-      return { status: 502, body: { error: message } };
+      return { status: 502, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
     }
   }
 

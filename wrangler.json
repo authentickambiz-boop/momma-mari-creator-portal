@@ -21,6 +21,10 @@
     {
       "binding": "COMMUNITY_PHOTOS",
       "bucket_name": "community-photos"
+    },
+    {
+      "binding": "DRAFT_MEDIA",
+      "bucket_name": "draft-media"
     }
   ]
 }

@@ -329,7 +329,11 @@ describe("draft video preview", { concurrency: 1 }, () => {
     assert.match(chunk, /reportDraftUploadStall/);
     assert.match(chunk, /logPortalError\("draft upload chunk"/);
     const start = source("src/app/api/deals/[id]/uploads/route.ts");
-    assert.match(start, /logPortalError\("draft upload"/);
+    assert.match(start, /startDraftUpload/);
+    assert.match(start, /recordPortalError/);
+    const errors = source("src/app/api/bot/errors/route.ts");
+    assert.match(errors, /botGuard/);
+    assert.match(errors, /listPortalErrors/);
     const box = source("src/components/upload-box.tsx");
     assert.match(box, /Upload complete/);
     assert.match(box, /data-upload-error/);

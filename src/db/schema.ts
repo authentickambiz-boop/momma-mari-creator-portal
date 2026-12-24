@@ -1842,3 +1842,12 @@ export const welcomeChecklists = sqliteTable("welcome_checklists", {
   dismissedAt: text("dismissed_at"),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const portalErrors = sqliteTable("portal_errors", {
+  id: text("id").primaryKey(),
+  ref: text("ref").notNull(),
+  route: text("route").notNull(),
+  label: text("label").notNull(),
+  message: text("message").notNull(),
+  createdAt: text("created_at").notNull(),
+});
