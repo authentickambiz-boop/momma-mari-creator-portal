@@ -179,6 +179,39 @@ export async function forwardChunk(input: {
   throw new Error(text.slice(0, 300) || `Drive rejected the chunk (${response.status}).`);
 }
 
+export function driveFileReady(fileId: string | null | undefined) {
+  return Boolean(fileId && fileId !== "demo-not-uploaded");
+}
+
+/** Stream a stored Drive file. Forwards Range so Safari can play with 206. */
+export async function openDriveMedia(fileId: string, rangeHeader: string | null) {
+  const headers = new Headers();
+  if (rangeHeader) headers.set("Range", rangeHeader);
+  const response = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    { headers },
+  );
+  if (response.status === 416) {
+    return { ok: false as const, status: 416 as const, size: null, body: null, contentRange: response.headers.get("content-range") };
+  }
+  if (!response.ok && response.status !== 206) {
+    const text = await response.text();
+    throw new Error(text.slice(0, 300) || `Drive did not return the video (${response.status}).`);
+  }
+  const contentRange = response.headers.get("content-range");
+  const lengthHeader = response.headers.get("content-length");
+  const sizeFromRange = contentRange?.match(/\/(\d+)\s*$/)?.[1];
+  const size = sizeFromRange ? Number(sizeFromRange) : lengthHeader ? Number(lengthHeader) : null;
+  return {
+    ok: true as const,
+    status: (response.status === 206 ? 206 : 200) as 200 | 206,
+    size: Number.isFinite(size) ? size : null,
+    body: response.body,
+    contentRange,
+    contentType: response.headers.get("content-type"),
+  };
+}
+
 export async function prepareDriveFolder(
   db: PortalDb,
   deal: { id: string; brand: string; driveFolderId: string | null; creatorFolderId: string | null },
