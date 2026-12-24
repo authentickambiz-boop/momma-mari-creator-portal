@@ -5,7 +5,7 @@ import { CONTRACT_CHECKS, contractStageOpen, contractStatusLabel } from "@/lib/c
 import { CopyText } from "@/components/copy-text";
 import { DealLivePulse } from "@/components/deal-live-pulse";
 import { askRateAction, confirmRateAction, ownerDealFlagsAction, saveReplyDraftAction } from "@/app/review-actions";
-import { commissionLabel, creatorPayoutTracker, lastUpdatedLabel, paymentStatusLabel, paymentStatusTone, shortDate, withBasePath } from "@/lib/format";
+import { commissionLabel, creatorPayoutTracker, dateTimeLabel, lastUpdatedLabel, paymentStatusLabel, paymentStatusTone, shortDate, withBasePath } from "@/lib/format";
 import { contractErrorNote } from "@/lib/contract-notes";
 import { postErrorNote } from "@/lib/fulfillment";
 import { productErrorNote } from "@/lib/product-notes";
@@ -13,12 +13,14 @@ import { reviewErrorNote } from "@/lib/review-notes";
 import { safetyErrorNote } from "@/lib/safety-notes";
 import { safetyLabel } from "@/lib/safety-shared";
 import { signerErrorNote } from "@/lib/signer-notes";
+import { draftStatusLabel } from "@/lib/draft-status";
 import { creatorStageMessage, sideStages, stageAdminLabel, stageShortLabel, trackStages } from "@/lib/stages";
 import { DealList } from "./deal-list";
 import { PromoSourceForm } from "./promo-source-form";
 import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
 import { DealDeposit } from "./deal-deposit";
+import { DraftVideo } from "./draft-video";
 import { UploadBox } from "./upload-box";
 import type { PromoView } from "@/lib/promo-visuals";
 import type { DealDetail, DealSummary } from "@/lib/types";
@@ -31,14 +33,6 @@ const STEPS = [
   "5. Post scheduled (Kamron OKs)",
 ];
 
-const DRAFT_STATUS: Record<string, string> = {
-  uploading: "Upload in progress",
-  new: "Waiting for your manager",
-  email_awaiting_ok: "Approved — email waiting for Kamron",
-  sent: "Sent to the brand",
-  approved: "Approved",
-  revisions: "Changes requested",
-};
 
 export function DealBoard({
   deals,
@@ -472,10 +466,20 @@ function DealDetailView({
                 <div>
                   v{draft.version}
                   {draft.filename ? ` · ${draft.filename}` : ""}
+                  {draft.uploadedAt ? ` · ${dateTimeLabel(draft.uploadedAt)}` : ""}
                   {" · "}
-                  {DRAFT_STATUS[draft.status] ?? draft.status}
+                  {draftStatusLabel(draft.status)}
                   {draft.driveFileUrl ? <> · <a href={draft.driveFileUrl}>Drive file</a></> : draft.isSeed ? " · no portal file" : ""}
                 </div>
+                {draft.status === "uploading" ? (
+                  <div className="note alert" role="alert" data-upload-stalled>
+                    This upload didn&apos;t finish, so it was not sent for review. Choose the video again.
+                    {draft.uploadError ? ` ${draft.uploadError}` : ""}
+                  </div>
+                ) : null}
+                {draft.previewUrl ? (
+                  <DraftVideo src={draft.previewUrl} label={`Play version ${draft.version}${draft.filename ? `, ${draft.filename}` : ""}`} />
+                ) : null}
                 {draft.safety.some((flag) => flag.held) ? (
                   <div className="note">
                     Held for Kamron: {draft.safety.filter((flag) => flag.held).map((flag) => safetyLabel(flag.kind)).join(", ")}. Nothing goes to the brand until he clears it.
@@ -531,7 +535,17 @@ function DealDetailView({
       ) : null}
       {safetyError ? <p className="note alert" role="alert">{safetyErrorNote(safetyError) ?? "That hold was not cleared. Nothing was sent to the brand."}</p> : null}
       {deal.deposit.filmingLocked ? <p className="note" data-filming-lock>{deal.deposit.lockMessage}</p> : null}
-      <UploadBox dealId={deal.id} brand={deal.brand} enabled={deal.uploadEnabled && !deal.deposit.filmingLocked} label={deal.uploadLabel || "Upload your draft"} />
+      <UploadBox
+        dealId={deal.id}
+        brand={deal.brand}
+        enabled={deal.uploadEnabled && !deal.deposit.filmingLocked}
+        label={deal.uploadLabel || "Upload your draft"}
+        stalled={deal.drafts.filter((draft) => draft.status === "uploading").map((draft) => ({
+          id: draft.id,
+          filename: draft.filename,
+          uploadError: draft.uploadError,
+        }))}
+      />
     </>
   );
 }
