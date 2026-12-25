@@ -18,6 +18,7 @@ import { setDealStage } from "./deal-stage";
 import { assertStaffAccess, assignedManagersByCreator, notifyStaff, staffHistoryRole } from "./managers";
 import { driveConfigured, prepareContractsFolder, uploadDriveFile } from "./drive";
 import { nowIso } from "./format";
+import { notifyContractSigned } from "./contract-webhook";
 import { isFullLegalName } from "./sign-copy";
 
 type Result<T> = { ok: true } & T | { ok: false; status: number; error: string };
@@ -349,6 +350,9 @@ export async function signContract(
     signedFilename,
     driveFileId: stored.driveFileId,
     driveFileUrl: stored.driveFileUrl,
+    creatorId: deal.creatorId,
+    contractFilename: contract.filename,
+    signaturePng: png ? `data:image/png;base64,${encodeBytes(png)}` : null,
   }).where(eq(contractSignatures.id, request.id));
 
   if (minor) {
@@ -398,6 +402,21 @@ export async function signContract(
       : `Your signed contract for ${deal.brand} is saved.`,
     createdAt: signedAt,
     readAt: null,
+  });
+  await notifyContractSigned(db, {
+    signatureId: request.id,
+    dealId: deal.id,
+    brand: deal.brand,
+    creatorId: deal.creatorId,
+    fallbackEmail: creator?.email ?? input.actorEmail,
+    contractId: contract.id,
+    version: contract.version,
+    filename: contract.filename,
+    documentSha256,
+    signerName: legalName,
+    signerEmail: input.actorEmail,
+    signatureKind: input.signatureKind,
+    signedAt,
   });
   return { ok: true, signatureId: request.id, status: pendingCountersign ? "pending_countersign" : "final", workflowStage, pendingCountersign };
 }
@@ -504,6 +523,9 @@ export async function countersignContract(
     driveFileUrl: stored.driveFileUrl,
     approvalId: drafted.id,
     createdAt: signedAt,
+    creatorId: deal.creatorId,
+    contractFilename: contract.filename,
+    signaturePng: png ? `data:image/png;base64,${encodeBytes(png)}` : null,
   });
   await db.update(contractSignatures).set({ status: "final" }).where(eq(contractSignatures.id, creatorSign.id));
   await db.insert(dealStageEvents).values({
@@ -627,6 +649,8 @@ export async function uploadBrandSignedCopy(
     driveFileUrl: stored.driveFileUrl,
     approvalId: drafted.id,
     createdAt: signedAt,
+    creatorId: deal.creatorId,
+    contractFilename: contract.filename,
   });
   const moved = await setDealStage(db, {
     dealId: deal.id,

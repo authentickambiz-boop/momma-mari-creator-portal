@@ -207,6 +207,7 @@ export type SignatureView = {
   guardian: boolean;
   ip: string | null;
   userAgent: string | null;
+  signatureKind: string | null;
 };
 
 export type DealDetail = DealSummary & {

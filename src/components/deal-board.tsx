@@ -19,6 +19,7 @@ import { DealList } from "./deal-list";
 import { PromoSourceForm } from "./promo-source-form";
 import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
+import { DealContractSign } from "./deal-contract-sign";
 import { DealDeposit } from "./deal-deposit";
 import { DraftVideo } from "./draft-video";
 import { UploadBox } from "./upload-box";
@@ -60,6 +61,7 @@ export function DealBoard({
   depositNotice = null,
   emptyCopy = null,
   visuals = {},
+  guardianLabel = null,
 }: {
   deals: DealSummary[];
   selected: DealDetail | null;
@@ -86,6 +88,7 @@ export function DealBoard({
   depositNotice?: string | null;
   emptyCopy?: string | null;
   visuals?: Record<string, PromoView>;
+  guardianLabel?: string | null;
 }) {
   return (
     <div className={showDetail ? "grid showdetail" : "grid"} id="dealGrid">
@@ -126,6 +129,7 @@ export function DealBoard({
             signerError={signerError}
             visual={visuals[selected.id] ?? null}
             depositNotice={depositNotice}
+            guardianLabel={guardianLabel}
           />
         ) : (
           <p className="note empty">Pick a deal to see the brief, the feedback, and where to upload.</p>
@@ -159,6 +163,7 @@ function DealDetailView({
   signerError,
   visual,
   depositNotice,
+  guardianLabel,
 }: {
   deal: DealDetail;
   backHref: string;
@@ -183,6 +188,7 @@ function DealDetailView({
   signerError: string | null;
   visual: PromoView | null;
   depositNotice: string | null;
+  guardianLabel: string | null;
 }) {
   const creatorId = creatorQuery.startsWith("?creator=") ? creatorQuery.slice("?creator=".length) : "";
   const current = deal.workflowStage;
@@ -441,6 +447,7 @@ function DealDetailView({
         creatorId={creatorId}
         contractError={contractError}
         signerError={signerError}
+        guardianLabel={guardianLabel}
       />
       <div className="box">
         <div className="sec-title">Revisions & feedback history</div>
@@ -737,6 +744,7 @@ function ContractSection({
   creatorId,
   contractError,
   signerError,
+  guardianLabel,
 }: {
   deal: DealDetail;
   canReviewContract: boolean;
@@ -746,6 +754,7 @@ function ContractSection({
   creatorId: string;
   contractError: string | null;
   signerError: string | null;
+  guardianLabel: string | null;
 }) {
   const open = contractStageOpen(deal.workflowStage);
   if (canReviewContract && !open && deal.contracts.length === 0) return null;
@@ -865,11 +874,20 @@ function ContractSection({
             </form>
             {copies.filter((row) => row.status !== "void" || canReviewContract).map((row) => (
               <p key={row.id} className="note">
-                {row.status === "requested" ? "Waiting for a signature" : row.status === "pending_countersign" ? "Waiting for Momma Mari to countersign" : row.status === "void" ? "Replaced" : "Signed"}
+                {row.status === "final" || row.status === "pending_countersign" ? <span className="signed-badge">Signed</span> : null}
+                {row.status === "requested" ? "Waiting for a signature" : row.status === "pending_countersign" ? " Waiting for Momma Mari to countersign" : row.status === "void" ? "Replaced" : ""}
                 {row.signerName ? ` · ${row.signerName}` : ""}
-                {row.signedAt ? ` · ${row.signedAt}` : ""}
+                {row.signedAt ? ` · ${row.signedAt.slice(0, 16).replace("T", " ")} UTC` : ""}
                 {row.ip ? ` · ${row.ip}` : ""}
                 {row.signedFilename ? <> · <a href={withBasePath(`/api/deals/${deal.id}/signatures/${row.id}/file`)}>{row.signedFilename}</a></> : null}
+                {row.status === "final" || row.status === "pending_countersign" ? (
+                  <>
+                    {" · "}
+                    <a href={withBasePath(`/api/deals/${deal.id}/signatures/${row.id}/certificate`)} target="_blank" rel="noopener noreferrer">E-signature certificate</a>
+                    {" · "}
+                    <a href={withBasePath(`/api/deals/${deal.id}/signatures/${row.id}/certificate?format=pdf`)}>Certificate PDF</a>
+                  </>
+                ) : null}
               </p>
             ))}
             {waiting && canCountersign ? <p><Link href={`/deals/${deal.id}/sign?contract=${contract.id}${signQuery}`}>Countersign</Link></p> : null}
@@ -891,31 +909,15 @@ function ContractSection({
           })}
         </>
       ) : (
-        <ul>
-          {deal.contracts.map((contract) => {
-            const signWindow = deal.workflowStage === "approved_by_agency" || deal.workflowStage === "awaiting_signature";
-            const requested = deal.signatures.some((row) => row.contractId === contract.id && row.status === "requested");
-            const copies = deal.signatures.filter((row) => row.contractId === contract.id && row.signedFilename);
-            const signable = contract.signingFormat === "pdf" || contract.signingFormat === "docusign";
-            return (
-              <li key={contract.id}>
-                v{contract.version} · {contract.filename} · {contract.signingLabel}
-                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open in Drive</a></> : null}
-                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Open contract</a></> : null}
-                {contract.countersign ? <div className="note">Momma Mari will countersign.</div> : null}
-                {signWindow && requested && signable && canSign ? (
-                  <div><Link href={`/deals/${deal.id}/sign?contract=${contract.id}`}>Sign this contract</Link></div>
-                ) : null}
-                {copies.map((row) => (
-                  <div key={row.id}>
-                    <a href={withBasePath(`/api/deals/${deal.id}/signatures/${row.id}/file`)}>{row.signedFilename}</a>
-                    {row.status === "pending_countersign" ? <span className="note"> Waiting for Momma Mari to countersign.</span> : null}
-                  </div>
-                ))}
-              </li>
-            );
-          })}
-        </ul>
+        <DealContractSign
+          dealId={deal.id}
+          brand={deal.brand}
+          workflowStage={deal.workflowStage}
+          contracts={deal.contracts}
+          signatures={deal.signatures}
+          canSign={canSign}
+          guardianLabel={guardianLabel}
+        />
       )}
     </div>
   );

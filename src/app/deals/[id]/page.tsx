@@ -5,7 +5,8 @@ import { PortalFrame } from "@/components/portal-frame";
 import { dealPowers } from "@/lib/authz";
 import { formatMoney, longDate } from "@/lib/format";
 import { loadPortal } from "@/lib/current-user";
-import { getDealForViewer, listDealsForViewer } from "@/lib/queries";
+import { findCreatorById, getDealForViewer, listDealsForViewer } from "@/lib/queries";
+import { CONTENT_MINOR_LABEL, GUARDIAN_LABEL } from "@/lib/sign-copy";
 import { categoryOverrideFor, screeningForDeal } from "@/lib/deal-rules";
 import { rulesErrorNote } from "@/lib/rules-notes";
 import { listUnreadCreatorNotices } from "@/lib/video-review";
@@ -43,6 +44,8 @@ export default async function DealPage({
     ? await freeDealSlot(portal.db, portal.viewer.creatorId)
     : null;
   const slotReason = dealSlot && !dealSlot.allowed ? (dealSlot.reason ?? FREE_DEAL_SLOT_FALLBACK) : null;
+  const selectedProfile = selected ? await findCreatorById(portal.db, selected.creatorId) : null;
+  const guardianLabel = selected?.signerIsMinor ? GUARDIAN_LABEL : selectedProfile?.kidsAges ? CONTENT_MINOR_LABEL : null;
   const stageSpecific = dealNoticeSpecific(query.stageError);
   const interestSpecific = dealNoticeSpecific(query.interestError);
   const interestSlot = query.interestError === "deal-slot";
@@ -146,6 +149,7 @@ export default async function DealPage({
         signerError={query.signerError ?? null}
         depositNotice={query.deposit === "saved" ? "Deposit saved. Nothing was emailed." : query.deposit === "timing" ? "Payment timing saved. Nothing was emailed or switched on its own." : depositErrorNote(query.depositError)}
         visuals={visuals}
+        guardianLabel={guardianLabel}
       />
     </PortalFrame>
   );

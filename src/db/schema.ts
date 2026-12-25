@@ -374,6 +374,9 @@ export const contractSignatures = sqliteTable("contract_signatures", {
   approvalId: text("approval_id"),
   voidedAt: text("voided_at"),
   createdAt: text("created_at").notNull(),
+  creatorId: text("creator_id"),
+  contractFilename: text("contract_filename"),
+  signaturePng: text("signature_png"),
 });
 
 export const signatureFiles = sqliteTable("signature_files", {
