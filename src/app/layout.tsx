@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { CSSProperties } from "react";
 import { headers } from "next/headers";
 import { Fraunces, Inter } from "next/font/google";
@@ -19,6 +19,11 @@ const fraunces = Fraunces({ subsets: ["latin"], display: "swap", variable: "--fo
 
 export const dynamic = "force-dynamic";
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_SITE_URL || "https://www.mommamari.com"),
   title: "Momma Mari Creator Portal",
@@ -30,9 +35,8 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const headerList = await headers();
-  const office = headerList.get("x-bot-office") === "1";
   const fast = headerList.get("x-portal-fast") === "1";
-  const seasonal = office || fast
+  const seasonal = fast
     ? { active: null, hidden: null, override: "auto" as const }
     : await loadSeasonalPresentation();
   const pageStyle: CSSProperties | undefined = seasonal.active
@@ -47,12 +51,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <NavProgress />
-        {office || fast ? null : <SeasonalThemeFrame presentation={{ active: seasonal.active, hidden: seasonal.hidden }} />}
+        {fast ? null : <SeasonalThemeFrame presentation={{ active: seasonal.active, hidden: seasonal.hidden }} />}
         {children}
         <AnalyticsHooks />
-        {office ? null : <SiteFooter />}
-        {office || fast ? null : <CommunityPanel />}
-        {office || fast ? null : <HomeScreen />}
+        <SiteFooter />
+        {fast ? null : <CommunityPanel />}
+        {fast ? null : <HomeScreen />}
       </body>
     </html>
   );

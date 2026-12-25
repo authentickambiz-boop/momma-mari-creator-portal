@@ -1,7 +1,7 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { getDb } from "@/db/getDb";
 import { reviewApproval } from "@/lib/approvals";
 import { approvalErrorCode } from "@/lib/approval-notes";
@@ -10,12 +10,14 @@ import { addManager, assignCreatorManagers, setManagerActive, setManagerPermissi
 import { teamErrorCode } from "@/lib/team-notes";
 import { currentViewer } from "@/lib/current-user";
 import { logOfferScreening, recordCreatorInterest, releaseOffer } from "@/lib/creator-interest";
+import { offerErrorCode } from "@/lib/offer-notes";
 import { approveContract, requestContractRevisions, saveChecklist, saveContract, setSigningFormat } from "@/lib/contracts";
 import { countersignContract, setSignerIsMinor, signContract, uploadBrandSignedCopy } from "@/lib/signing";
 import { signerErrorCode } from "@/lib/signer-notes";
 import { CONTRACT_CHECKS } from "@/lib/contract-shared";
 import { clearSafetyHold } from "@/lib/safety";
 import { contractErrorCode, signErrorCode } from "@/lib/contract-notes";
+import { logContractUpload } from "@/lib/contract-upload-log";
 import { safetyErrorCode } from "@/lib/safety-notes";
 import { draftMonthlyReport, reportErrorCode } from "@/lib/report";
 import { recordReferral, referralErrorCode, setReferralPerk } from "@/lib/referrals";
@@ -33,7 +35,7 @@ import { finishErrorCode } from "@/lib/finish-notes";
 import { noticeErrorCode } from "@/lib/notice-notes";
 import { onboardingPlatformId } from "@/lib/onboarding-fields";
 import { creatorStartPath, saveQuestionnaireStep } from "@/lib/questionnaire";
-import { worldsReturnPath } from "@/lib/worlds/office-return";
+import { portalHomeReturn } from "@/lib/portal-return";
 import { resolveLogin } from "@/lib/queries";
 import { rememberCreatorLogin } from "@/lib/gmail-bridge-start";
 import { warmSessionProfile } from "@/lib/session-profile";
@@ -165,7 +167,7 @@ export async function creatorInterestAction(formData: FormData) {
   });
   const back = String(formData.get("back") ?? "");
   if (!result.ok) {
-    redirect(back === "offers" ? `/offers?offerError=1` : `/deals/${dealId}?interestError=${dealNoticeCode(result.error)}`);
+    redirect(back === "offers" ? `/offers?offerError=${offerErrorCode(result.error)}` : `/deals/${dealId}?interestError=${dealNoticeCode(result.error)}`);
   }
   if (back === "offers") redirect("/offers?saved=1");
   if (result.decision === "declined") redirect("/?passed=1");
@@ -212,29 +214,75 @@ function contractBack(dealId: string, creator: string) {
   return { query, back: `/deals/${dealId}${query}` };
 }
 
+function contractErrorRedirect(back: string, query: string, code: string): never {
+  redirect(`${back}${query ? "&" : "?"}contractError=${encodeURIComponent(code)}`);
+  throw new Error("redirect");
+}
+
 export async function uploadContractAction(formData: FormData) {
   const dealId = String(formData.get("dealId") ?? "");
   const creator = String(formData.get("creator") ?? "");
   const { query, back } = contractBack(dealId, creator);
-  const viewer = await currentViewer();
-  if (!viewer || !canApproveContract(viewer)) redirect("/login");
-  const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) {
-    redirect(`${back}${query ? "&" : "?"}contractError=type`);
+  try {
+    const viewer = await currentViewer();
+    if (!viewer || !canApproveContract(viewer)) {
+      logContractUpload({
+        route: "uploadContractAction",
+        dealId,
+        step: viewer ? "forbidden" : "session",
+        code: viewer ? "forbidden" : "session",
+        error: viewer ? "This signed-in account cannot upload a contract." : "No signed-in session.",
+      });
+      redirect("/login");
+    }
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      logContractUpload({
+        route: "uploadContractAction",
+        dealId,
+        step: "file",
+        code: "type",
+        error: "Upload a PDF or DOCX.",
+      });
+      contractErrorRedirect(back, query, "type");
+    }
+    const db = await getDb();
+    const result = await saveContract(db, {
+      dealId,
+      filename: file.name,
+      mimeType: file.type || "application/octet-stream",
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      docusign: formData.get("docusign") === "1",
+      countersign: formData.get("countersign") === "1",
+      actorEmail: viewer.email,
+      actorRole: viewer.role,
+    });
+    if (!result.ok) {
+      const code = contractErrorCode(result.error);
+      if (code === "1") {
+        logContractUpload({
+          route: "uploadContractAction",
+          dealId,
+          step: "unmapped",
+          code,
+          error: result.error,
+        });
+      }
+      contractErrorRedirect(back, query, code);
+    }
+    if (result.driveNotice) contractErrorRedirect(back, query, result.driveNotice);
+    redirect(back);
+  } catch (error) {
+    unstable_rethrow(error);
+    logContractUpload({
+      route: "uploadContractAction",
+      dealId,
+      step: "action",
+      code: "save",
+      error,
+    });
+    contractErrorRedirect(back, query, "save");
   }
-  const db = await getDb();
-  const result = await saveContract(db, {
-    dealId,
-    filename: file.name,
-    mimeType: file.type || "application/octet-stream",
-    bytes: new Uint8Array(await file.arrayBuffer()),
-    docusign: formData.get("docusign") === "1",
-    countersign: formData.get("countersign") === "1",
-    actorEmail: viewer.email,
-    actorRole: viewer.role,
-  });
-  if (!result.ok) redirect(`${back}${query ? "&" : "?"}contractError=${contractErrorCode(result.error)}`);
-  redirect(back);
 }
 
 export async function contractReviewAction(formData: FormData) {
@@ -650,7 +698,7 @@ export async function devLoginAction(formData: FormData) {
   await rememberCreatorLogin(db, result.viewer);
   const jar = await cookies();
   jar.set(sessionCookieName(), session.cookieValue, sessionCookieOptions());
-  const next = worldsReturnPath(String(formData.get("next") ?? ""));
+  const next = portalHomeReturn(String(formData.get("next") ?? ""));
   const start = next ?? await creatorStartPath(db, result.viewer);
   await warmed;
   redirect(start);

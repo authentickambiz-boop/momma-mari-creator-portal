@@ -5,7 +5,7 @@ import { CONTRACT_CHECKS, contractStageOpen, contractStatusLabel } from "@/lib/c
 import { CopyText } from "@/components/copy-text";
 import { DealLivePulse } from "@/components/deal-live-pulse";
 import { askRateAction, confirmRateAction, ownerDealFlagsAction, saveReplyDraftAction } from "@/app/review-actions";
-import { commissionLabel, creatorPayoutTracker, lastUpdatedLabel, paymentStatusLabel, paymentStatusTone, shortDate, withBasePath } from "@/lib/format";
+import { commissionLabel, creatorPayoutTracker, dateTimeLabel, lastUpdatedLabel, paymentStatusLabel, paymentStatusTone, shortDate, withBasePath } from "@/lib/format";
 import { contractErrorNote } from "@/lib/contract-notes";
 import { postErrorNote } from "@/lib/fulfillment";
 import { productErrorNote } from "@/lib/product-notes";
@@ -13,11 +13,14 @@ import { reviewErrorNote } from "@/lib/review-notes";
 import { safetyErrorNote } from "@/lib/safety-notes";
 import { safetyLabel } from "@/lib/safety-shared";
 import { signerErrorNote } from "@/lib/signer-notes";
+import { draftStatusLabel } from "@/lib/draft-status";
 import { creatorStageMessage, sideStages, stageAdminLabel, stageShortLabel, trackStages } from "@/lib/stages";
+import { DealList } from "./deal-list";
 import { PromoSourceForm } from "./promo-source-form";
 import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
 import { DealDeposit } from "./deal-deposit";
+import { DraftVideo } from "./draft-video";
 import { UploadBox } from "./upload-box";
 import type { PromoView } from "@/lib/promo-visuals";
 import type { DealDetail, DealSummary } from "@/lib/types";
@@ -30,14 +33,6 @@ const STEPS = [
   "5. Post scheduled (Kamron OKs)",
 ];
 
-const DRAFT_STATUS: Record<string, string> = {
-  uploading: "Upload in progress",
-  new: "Waiting for your manager",
-  email_awaiting_ok: "Approved — email waiting for Kamron",
-  sent: "Sent to the brand",
-  approved: "Approved",
-  revisions: "Changes requested",
-};
 
 export function DealBoard({
   deals,
@@ -53,6 +48,7 @@ export function DealBoard({
   canSign = false,
   stageError = false,
   interestError = false,
+  dealSlotReason = null,
   releaseError = null,
   reviewError = null,
   contractError = null,
@@ -78,6 +74,7 @@ export function DealBoard({
   canSign?: boolean;
   stageError?: boolean;
   interestError?: boolean;
+  dealSlotReason?: string | null;
   releaseError?: string | null;
   reviewError?: string | null;
   contractError?: string | null;
@@ -93,46 +90,16 @@ export function DealBoard({
   return (
     <div className={showDetail ? "grid showdetail" : "grid"} id="dealGrid">
       <DealLivePulse />
-      <div className="list">
-        <div className="sec-title">Your deals</div>
-        {deals.length === 0 ? (
-          <div className="card empty-state">
-            {emptyCopy ? <p className="note empty">{emptyCopy}</p> : (
-              <>
-                <b>No deals on your list yet.</b>
-                <p className="note">When a brand says yes, Kamron turns the deal on here. Negotiation notes stay off this page until then.</p>
-              </>
-            )}
-          </div>
-        ) : (
-          deals.map((deal) => (
-            <Link key={deal.id} href={`/deals/${deal.id}${creatorQuery}`} className={selected?.id === deal.id ? "deal on" : "deal"} data-deal-id={deal.id}>
-              <PromoVisual visual={visuals[deal.id]?.choice ?? null} brand={deal.brand} compact showCheck={isOwner} linkSource={false} />
-              <div className="top">
-                <span className="name">{deal.brand}</span>
-                <span className="amt">{deal.amountDisplay}</span>
-              </div>
-              <div className="note">{creatorQuery.includes("all") ? `${deal.creatorName} · ` : ""}{deal.subtitle}</div>
-              <Chips chips={deal.chips} />
-              {deal.workflowStage ? <div className="note" data-live-stage>{stageShortLabel(deal.workflowStage)}</div> : null}
-              {deal.uploadDue ? (
-                <div className="next" data-upload-due>
-                  Upload due {shortDate(deal.uploadDue)}
-                  {deal.deadlineFlag === "overdue" ? " · Overdue" : deal.deadlineFlag === "reminder" ? " · Due soon" : ""}
-                </div>
-              ) : null}
-              {deal.postDate ? <div className="note">Brand post date {shortDate(deal.postDate) || deal.postDate}</div> : null}
-              {deal.rushRevision ? <div className="callout">Rush revision</div> : null}
-              <div className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</div>
-              {deal.nextStep ? <div className="next">→ {deal.nextStep}</div> : null}
-            </Link>
-          ))
-        )}
-        {listNote ? <p className="note">{listNote}</p> : null}
-        {deals.some((deal) => deal.isSeed) ? (
-          <p className="note">Seed data. These deals were loaded from the Oct 17, 2026 mockup. Deals the bot adds later are not marked seed.</p>
-        ) : null}
-      </div>
+      <DealList
+        deals={deals}
+        selectedId={selected?.id ?? null}
+        creatorQuery={creatorQuery}
+        isOwner={isOwner}
+        creatorFirst={canSign}
+        listNote={listNote}
+        emptyCopy={emptyCopy}
+        visuals={visuals}
+      />
       <div className="detail card" data-deal-detail={selected?.id ?? ""}>
         {selected ? (
           <DealDetailView
@@ -148,6 +115,7 @@ export function DealBoard({
             creatorQuery={creatorQuery}
             stageError={stageError}
             interestError={interestError}
+            dealSlotReason={dealSlotReason}
             releaseError={releaseError}
             reviewError={reviewError}
             contractError={contractError}
@@ -180,6 +148,7 @@ function DealDetailView({
   creatorQuery,
   stageError,
   interestError,
+  dealSlotReason,
   releaseError,
   reviewError,
   contractError,
@@ -203,6 +172,7 @@ function DealDetailView({
   creatorQuery: string;
   stageError: boolean;
   interestError: boolean;
+  dealSlotReason: string | null;
   releaseError: string | null;
   reviewError: string | null;
   contractError: string | null;
@@ -290,7 +260,8 @@ function DealDetailView({
         </form>
       ) : null}
       {deal.rateConfirmedAt && !canChangeStage ? <p className="stage-note">You confirmed the agreed rate.</p> : null}
-      {deal.canRespondToOffer ? (
+      {dealSlotReason ? <p className="callout" role="status">{dealSlotReason}</p> : null}
+      {deal.canRespondToOffer && !dealSlotReason ? (
         <form action={creatorInterestAction} className="stage-form">
           <input type="hidden" name="dealId" value={deal.id} />
           <label>
@@ -501,10 +472,20 @@ function DealDetailView({
                 <div>
                   v{draft.version}
                   {draft.filename ? ` · ${draft.filename}` : ""}
+                  {draft.uploadedAt ? ` · ${dateTimeLabel(draft.uploadedAt)}` : ""}
                   {" · "}
-                  {DRAFT_STATUS[draft.status] ?? draft.status}
+                  {draftStatusLabel(draft.status)}
                   {draft.driveFileUrl ? <> · <a href={draft.driveFileUrl}>Drive file</a></> : draft.isSeed ? " · no portal file" : ""}
                 </div>
+                {draft.status === "uploading" ? (
+                  <div className="note alert" role="alert" data-upload-stalled>
+                    This upload didn&apos;t finish, so it was not sent for review. Choose the video again.
+                    {draft.uploadError ? ` ${draft.uploadError}` : ""}
+                  </div>
+                ) : null}
+                {draft.previewUrl ? (
+                  <DraftVideo src={draft.previewUrl} label={`Play version ${draft.version}${draft.filename ? `, ${draft.filename}` : ""}`} />
+                ) : null}
                 {draft.safety.some((flag) => flag.held) ? (
                   <div className="note">
                     Held for Kamron: {draft.safety.filter((flag) => flag.held).map((flag) => safetyLabel(flag.kind)).join(", ")}. Nothing goes to the brand until he clears it.
@@ -560,7 +541,17 @@ function DealDetailView({
       ) : null}
       {safetyError ? <p className="note alert" role="alert">{safetyErrorNote(safetyError) ?? "That hold was not cleared. Nothing was sent to the brand."}</p> : null}
       {deal.deposit.filmingLocked ? <p className="note" data-filming-lock>{deal.deposit.lockMessage}</p> : null}
-      <UploadBox dealId={deal.id} brand={deal.brand} enabled={deal.uploadEnabled && !deal.deposit.filmingLocked} label={deal.uploadLabel || "Upload your draft"} />
+      <UploadBox
+        dealId={deal.id}
+        brand={deal.brand}
+        enabled={deal.uploadEnabled && !deal.deposit.filmingLocked}
+        label={deal.uploadLabel || "Upload your draft"}
+        stalled={deal.drafts.filter((draft) => draft.status === "uploading").map((draft) => ({
+          id: draft.id,
+          filename: draft.filename,
+          uploadError: draft.uploadError,
+        }))}
+      />
     </>
   );
 }
@@ -827,6 +818,7 @@ function ContractSection({
                 {` · ${contract.filename} · ${contractStatusLabel(contract.status)} · ${contract.signingLabel}`}
                 {contract.countersign ? " · Momma Mari will countersign" : ""}
                 {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Drive file</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Portal file</a></> : null}
               </div>
               <div className="private-note">
                 <div className="sec-title">{isOwner ? "Only Kamron sees this" : "Checklist"}</div>
@@ -908,7 +900,8 @@ function ContractSection({
             return (
               <li key={contract.id}>
                 v{contract.version} · {contract.filename} · {contract.signingLabel}
-                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open contract</a></> : null}
+                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open in Drive</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Open contract</a></> : null}
                 {contract.countersign ? <div className="note">Momma Mari will countersign.</div> : null}
                 {signWindow && requested && signable && canSign ? (
                   <div><Link href={`/deals/${deal.id}/sign?contract=${contract.id}`}>Sign this contract</Link></div>

@@ -22,9 +22,53 @@ export function safeFilename(name: string) {
   return cleaned || "draft.mp4";
 }
 
+const VIDEO_EXTENSION = /\.(mp4|mov|m4v|webm|qt|mkv|avi|hevc|3gp)$/i;
+
 export function allowedVideoType(mimeType: string) {
   if (!mimeType || mimeType === "application/octet-stream") return true;
   return mimeType.startsWith("video/");
+}
+
+export function formatUploadSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    const mb = bytes / (1024 * 1024);
+    const rounded = mb >= 10 ? Math.round(mb) : Math.round(mb * 10) / 10;
+    return `${rounded} MB`;
+  }
+  const gb = bytes / (1024 * 1024 * 1024);
+  const rounded = gb >= 10 ? Math.round(gb) : Math.round(gb * 10) / 10;
+  return `${rounded} GB`;
+}
+
+/** 0–100 for bytes already handed to the network, including the current chunk. */
+export function uploadPercent(sent: number, total: number) {
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  const ratio = Math.min(Math.max(sent, 0), total) / total;
+  return Math.min(100, Math.max(0, Math.round(ratio * 100)));
+}
+
+/**
+ * Why a picked file cannot start. Empty MIME is allowed: iPhone camera roll
+ * often omits the type on .mov / HEVC clips. Images and other types are not.
+ */
+export function videoChoiceError(
+  file: { name: string; type: string; size: number },
+  maxBytes = maxUploadBytes(),
+) {
+  const name = file.name.trim() || "That file";
+  if (!Number.isFinite(file.size) || file.size <= 0) {
+    return `${name} is empty. Choose the video again.`;
+  }
+  if (file.size > maxBytes) {
+    return `${name} is ${formatUploadSize(file.size)}. That's larger than the portal allows (${formatUploadSize(maxBytes)}).`;
+  }
+  const type = file.type.trim().toLowerCase();
+  if (type.startsWith("video/") || VIDEO_EXTENSION.test(name)) return null;
+  if (!type || type === "application/octet-stream") return null;
+  return `${name} isn't a video. Choose an MP4 or MOV from your camera roll.`;
 }
 
 export function parseContentRange(header: string | null) {

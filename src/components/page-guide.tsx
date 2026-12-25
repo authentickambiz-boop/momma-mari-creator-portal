@@ -5,6 +5,23 @@ import { pageGuideStartsOpen, pageGuideStorageKey, type PageGuide } from "@/lib/
 
 const listeners = new Set<() => void>();
 
+/** Safari with site data blocked, and some in-app browsers, throw on any localStorage access. */
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The guide still opens and closes for this visit.
+  }
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -21,13 +38,13 @@ function notifyGuides() {
 export function PageGuide({ guide }: { guide: PageGuide }) {
   const stored = useSyncExternalStore(
     subscribe,
-    () => window.localStorage.getItem(pageGuideStorageKey(guide.id)),
+    () => readStored(pageGuideStorageKey(guide.id)),
     serverGuideSnapshot,
   );
   const open = pageGuideStartsOpen(stored);
 
   function toggle() {
-    window.localStorage.setItem(pageGuideStorageKey(guide.id), open ? "collapsed" : "open");
+    writeStored(pageGuideStorageKey(guide.id), open ? "collapsed" : "open");
     notifyGuides();
   }
 

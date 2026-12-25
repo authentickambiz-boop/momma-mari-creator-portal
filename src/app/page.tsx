@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { dismissCreatorNoticeAction, dismissNotificationAction } from "@/app/actions";
 import { CheckoutSuccessNote } from "@/components/checkout-success-note";
 import { DealBoard } from "@/components/deal-board";
@@ -10,6 +10,7 @@ import { dealPowers } from "@/lib/authz";
 import { longDate } from "@/lib/format";
 import { currentViewer, loadPortal } from "@/lib/current-user";
 import { gather } from "@/lib/parallel";
+import { guardPortal, logPortalError } from "@/lib/portal-error";
 import { welcomeChecklist } from "@/lib/welcome-checklist";
 import { dismissChecklistAction } from "@/app/free-actions";
 import { ensureInviteCode } from "@/lib/signup-codes";
@@ -31,6 +32,7 @@ import { countDealInbox } from "@/lib/gmail-bridge";
 import { listPlatformInvites } from "@/lib/platform-invites";
 import { SeasonalGreeting } from "@/components/seasonal-greeting";
 import { promoViewsForDeals } from "@/lib/promo-visuals";
+import { freeDealSlot, type FreeDealSlot } from "@/lib/free-deal-slot";
 
 const TODO_NOTES: Record<string, string> = {
   done: "Marked done.",
@@ -41,7 +43,36 @@ const TODO_NOTES: Record<string, string> = {
 };
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ creator?: string; passed?: string; invite?: string; noticeError?: string; checkout?: string; todo?: string }> }) {
+  const started = Date.now();
+  try {
+    const page = await SignedInHome({ searchParams });
+    const elapsed = Date.now() - started;
+    if (elapsed > 8000) console.error(`[portal-server-error] signed-in home slow ${elapsed}ms`);
+    console.info(`[portal-home] done ${elapsed}ms`);
+    return page;
+  } catch (error) {
+    unstable_rethrow(error);
+    const ref = logPortalError("signed-in home", error);
+    console.error(`[portal-server-error] signed-in home failed after ${Date.now() - started}ms ref=${ref}`);
+    return (
+      <div className="state-page" id="main">
+        <div className="card login-card state-card">
+          <p className="eyebrow">This page stopped</p>
+          <h1>Something went wrong</h1>
+          <p className="note alert" role="alert">
+            Your deals are still private. Nothing was emailed or charged. Try again in a moment.
+            {` Reference ${ref}.`}
+          </p>
+          <Link className="btn" href="/">Try again</Link>
+        </div>
+      </div>
+    );
+  }
+}
+
+async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?: string; passed?: string; invite?: string; noticeError?: string; checkout?: string; todo?: string }> }) {
   const params = await searchParams;
+  console.info("[portal-home] start");
   if (!(await currentViewer())) redirect("/login?next=/");
   const portal = await loadPortal(params.creator ?? null);
   const freeHome = portal.creatorFree;
@@ -52,27 +83,34 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   else if (portal.viewer.creatorId) await ensureCreatorDeposits(portal.db, portal.viewer.creatorId);
   else if (portal.viewedId && portal.viewedId !== "all") await ensureCreatorDeposits(portal.db, portal.viewedId);
   const [checklist, inviteCode, deals, notices, managerNotices, waiting, payoutsPending, analytics, inboxCount, creatorNotices, quiz, brandOffers, platformInvites, dealReviews] = await gather([
-    () => freeHome && creatorId ? welcomeChecklist(portal.db, creatorId) : Promise.resolve(null),
-    () => creatorId ? ensureInviteCode(portal.db, creatorId) : Promise.resolve(null),
-    () => listDealsForViewer(portal.db, portal.viewer, portal.viewedId, names),
-    () => portal.viewer.role === "admin" ? listUnreadNotices(portal.db) : Promise.resolve([]),
-    () => portal.viewer.role === "manager" && portal.viewer.managerId ? listManagerNotices(portal.db, portal.viewer.managerId) : Promise.resolve([]),
-    () => portal.viewer.role === "manager" ? needsYou(portal.db, portal.viewer) : Promise.resolve([]),
-    () => creatorHome && creatorId ? countOwnPayouts(portal.db, creatorId) : Promise.resolve(0),
-    () => creatorHome ? analyticsBoard(portal.db, portal.viewer) : Promise.resolve(null),
-    () => creatorHome && creatorId ? countDealInbox(portal.db, portal.viewer, creatorId) : Promise.resolve(0),
-    () => creatorId ? listUnreadCreatorNotices(portal.db, creatorId) : Promise.resolve([]),
-    () => creatorId ? questionnaireFor(portal.db, creatorId) : Promise.resolve(null),
-    () => portal.viewer.role === "creator" ? listCreatorOffers(portal.db, portal.viewer) : Promise.resolve([]),
-    () => creatorHome ? listPlatformInvites(portal.db, portal.viewer) : Promise.resolve([]),
-    () => creatorHome && creatorId ? listCreatorDealReviews(portal.db, creatorId) : Promise.resolve([]),
+    () => freeHome && creatorId ? guardPortal("welcome checklist", null, () => welcomeChecklist(portal.db, creatorId)) : Promise.resolve(null),
+    () => creatorId ? guardPortal("invite code", null, () => ensureInviteCode(portal.db, creatorId)) : Promise.resolve(null),
+    () => guardPortal("deals", [], () => listDealsForViewer(portal.db, portal.viewer, portal.viewedId, names)),
+    () => portal.viewer.role === "admin" ? guardPortal("notices", [], () => listUnreadNotices(portal.db)) : Promise.resolve([]),
+    () => {
+      const managerId = portal.viewer.role === "manager" ? portal.viewer.managerId : null;
+      return managerId ? guardPortal("manager notices", [], () => listManagerNotices(portal.db, managerId)) : Promise.resolve([]);
+    },
+    () => portal.viewer.role === "manager" ? guardPortal("manager queue", [], () => needsYou(portal.db, portal.viewer)) : Promise.resolve([]),
+    () => creatorHome && creatorId ? guardPortal("payouts", 0, () => countOwnPayouts(portal.db, creatorId)) : Promise.resolve(0),
+    () => creatorHome ? guardPortal("analytics", null, () => analyticsBoard(portal.db, portal.viewer)) : Promise.resolve(null),
+    () => creatorHome && creatorId ? guardPortal("deal inbox", 0, () => countDealInbox(portal.db, portal.viewer, creatorId)) : Promise.resolve(0),
+    () => creatorId ? guardPortal("creator notices", [], () => listUnreadCreatorNotices(portal.db, creatorId)) : Promise.resolve([]),
+    () => creatorId ? guardPortal("questionnaire", null, () => questionnaireFor(portal.db, creatorId)) : Promise.resolve(null),
+    () => portal.viewer.role === "creator" ? guardPortal("brand offers", [], () => listCreatorOffers(portal.db, portal.viewer)) : Promise.resolve([]),
+    () => creatorHome ? guardPortal("platform invites", [], () => listPlatformInvites(portal.db, portal.viewer)) : Promise.resolve([]),
+    () => creatorHome && creatorId ? guardPortal("deal reviews", [], () => listCreatorDealReviews(portal.db, creatorId)) : Promise.resolve([]),
   ]);
   const fallback = deals.find((deal) => deal.id === "vev")?.id ?? deals[0]?.id;
   const [visuals, selected, openTasks] = await gather([
-    () => promoViewsForDeals(portal.db, deals),
-    () => fallback ? getDealForViewer(portal.db, portal.viewer, fallback) : Promise.resolve(null),
-    () => creatorHome && creatorId ? listCreatorOpenTasks(portal.db, creatorId) : Promise.resolve([]),
+    () => guardPortal("promo images", {}, () => promoViewsForDeals(portal.db, deals)),
+    () => fallback ? guardPortal("selected deal", null, () => getDealForViewer(portal.db, portal.viewer, fallback)) : Promise.resolve(null),
+    () => creatorHome && creatorId ? guardPortal("to-dos", [], () => listCreatorOpenTasks(portal.db, creatorId)) : Promise.resolve([]),
   ]);
+  const dealSlot = freeHome && creatorId
+    ? await guardPortal<FreeDealSlot | null>("free deal slot", null, () => freeDealSlot(portal.db, creatorId))
+    : null;
+  const dealSlotReason = selected?.canRespondToOffer && dealSlot && !dealSlot.allowed ? dealSlot.reason : null;
   const staff = portal.viewer.role === "admin" || portal.viewer.role === "manager";
   const creatorQuery = staff ? `?creator=${portal.viewedId}` : "";
   const visible = deals.filter((deal) => deal.visibleToCreator && deal.status !== "paid");
@@ -259,6 +297,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         creatorQuery={creatorQuery}
         emptyCopy={creatorHome ? CREATOR_REVIEW_EMPTY : null}
         visuals={visuals}
+        dealSlotReason={dealSlotReason}
         {...dealPowers(portal.viewer)}
       />
       </div>

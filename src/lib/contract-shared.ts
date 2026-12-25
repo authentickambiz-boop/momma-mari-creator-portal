@@ -18,6 +18,13 @@ export type SigningFormat = "pdf" | "docusign" | "needs_review";
 
 export const CONTRACTS_FOLDER_NAME = "02 Contracts";
 export const MAX_CONTRACT_BYTES = 20 * 1024 * 1024;
+/** Bytes kept on the portal so a creator can open and sign the file. */
+export const STORED_CONTRACT_BYTES = 1_000_000;
+
+export function isPdfBytes(bytes: Uint8Array | null | undefined) {
+  if (!bytes || bytes.byteLength < 5) return false;
+  return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+}
 
 export const PAST_CONTRACT_ERROR = "This deal is already past the contract. Nothing was changed.";
 export const NEEDS_REVIEW_ERROR = "This file needs review before signing. Upload a PDF or mark it as DocuSign.";

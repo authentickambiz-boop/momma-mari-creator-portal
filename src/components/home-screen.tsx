@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import { publicBasePath, withBasePath } from "@/lib/format";
 import { QUIET_HOURS_NOTE, homeScreenOffer, isIosHomeScreen } from "@/lib/home-screen";
 import { isPublicMarketingPath } from "@/lib/public-site";
-import { isBotOfficePath } from "@/lib/worlds/office-path";
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
@@ -15,7 +14,7 @@ export function HomeScreen() {
   const [promptEvent, setPromptEvent] = useState<InstallPrompt | null>(null);
   const base = publicBasePath();
   const pathname = usePathname() ?? "";
-  const publicPage = isPublicMarketingPath(pathname, base) || isBotOfficePath(pathname, base);
+  const publicPage = isPublicMarketingPath(pathname, base);
   const offer = homeScreenOffer({ installed, ios, canPrompt: Boolean(promptEvent) });
 
   useEffect(() => {

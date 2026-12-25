@@ -97,6 +97,61 @@ describe("offer images and posted usage", { concurrency: 1 }, () => {
     assert.equal(publicImagePageUrl("http://localhost/glow"), null);
   });
 
+  test("a product photo in the newest mail is kept, and one buried past the cap is not loaded", async () => {
+    assert.equal((await upsertDeal(db, {
+      id: "promo-cap",
+      brand: "Cap Brand",
+      subtitle: "Cap bar",
+      creatorId: "mariclare",
+      status: "active",
+      workflowStage: "draft_due",
+      visibleToCreator: true,
+      gmailThreadId: "thread-cap",
+    })).status, 201);
+    const threadId = "row-cap";
+    await db.insert(gmailBridgeThreads).values({
+      id: threadId,
+      creatorId: "mariclare",
+      mailbox: "mmaclamroc@gmail.com",
+      threadId: "thread-cap",
+      dealId: "promo-cap",
+      brand: "Cap Brand",
+      subject: "Cap bar",
+      snippet: "No photo here",
+      fromEmail: "buyer@cap.example",
+      classification: "deal",
+      private: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const buried = {
+      id: "att-buried",
+      filename: "buried-cap-bar.jpg",
+      mimeType: "image/jpeg",
+    };
+    const fresh = {
+      id: "att-fresh",
+      filename: "fresh-cap-bar.jpg",
+      mimeType: "image/jpeg",
+    };
+    for (let index = 0; index < 45; index += 1) {
+      const stamp = `2026-02-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`;
+      const attachment = index === 0 ? buried : index === 44 ? fresh : null;
+      await db.insert(gmailBridgeMessages).values({
+        messageId: `msg-cap-${index}`,
+        threadRowId: threadId,
+        fromEmail: "buyer@cap.example",
+        subject: "Cap bar",
+        snippet: "No link",
+        attachmentsJson: JSON.stringify(attachment ? [attachment] : []),
+        createdAt: stamp,
+      });
+    }
+    const views = await promoViewsForDeals(db, [{ id: "promo-cap", brand: "Cap Brand", subtitle: "Cap bar" }]);
+    assert.match(views["promo-cap"]?.choice?.url ?? "", /att-fresh/);
+    assert.equal((views["promo-cap"]?.choice?.url ?? "").includes("att-buried"), false);
+  });
+
   test("synced mail, a saved page image, and a gifted photo resolve in that order", async () => {
     assert.equal((await upsertDeal(db, {
       id: "promo-glow",

@@ -25,7 +25,7 @@ function moduleFrom(lines: string[]) {
 
 export const homeDepositStubs: Record<string, string> = {
   "next/link": "export default function Link(){ return null; }\n",
-  "next/navigation": "export function redirect(path){ throw new Error('redirect ' + String(path)); }\n",
+  "next/navigation": "export function redirect(path){ throw new Error('redirect ' + String(path)); }\nexport function unstable_rethrow(){}\n",
   "@/app/actions": moduleFrom([
     fn("dismissCreatorNoticeAction", "null"),
     fn("dismissNotificationAction", "null"),
@@ -109,4 +109,11 @@ export function ensureCreatorDeposits(...args){ return finishDeposit("ensureCrea
   "@/lib/gmail-bridge": asyncFn("countDealInbox", "0"),
   "@/lib/platform-invites": asyncFn("listPlatformInvites", "[]"),
   "@/lib/promo-visuals": asyncFn("promoViewsForDeals", "[]"),
+  "@/lib/free-deal-slot": asyncFn("freeDealSlot", "({ allowed: true, reason: null, blockingDealId: null })"),
+  "@/lib/portal-error": `export async function guardPortal(_label, fallback, task){
+  try { return await task(); } catch { return fallback; }
+}
+export function logPortalError(){ return "ref"; }
+export function portalErrorRef(){ return "ref"; }
+`,
 };

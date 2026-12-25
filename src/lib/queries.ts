@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import {
   analyticsDaily,
   analyticsPosts,
   creators,
   contractChecks,
+  contractFiles,
   contractSignatures,
   contracts,
   dealStageEvents,
@@ -12,6 +13,7 @@ import {
   deals,
   drafts,
   inboxItems,
+  portalErrors,
   livePosts,
   payments,
   revisions,
@@ -44,8 +46,26 @@ import type {
 } from "./types";
 
 function chipsFrom(json: string): Chip[] {
-  const parsed = parseJson<[string, string][]>(json, []);
-  return parsed.map(([text, tone]) => ({ text, tone }));
+  const parsed = parseJson<unknown>(json, []);
+  if (!Array.isArray(parsed)) return [];
+  const chips: Chip[] = [];
+  for (const item of parsed) {
+    if (typeof item === "string" && item.trim()) {
+      chips.push({ text: item.trim(), tone: "c-gray" });
+      continue;
+    }
+    if (!Array.isArray(item) || typeof item[0] !== "string" || !item[0].trim()) continue;
+    const tone = typeof item[1] === "string" && item[1].trim() ? item[1].trim() : "c-gray";
+    chips.push({ text: item[0].trim(), tone });
+  }
+  return chips;
+}
+
+function stringList(json: string): string[] {
+  const parsed = parseJson<unknown>(json, []);
+  if (Array.isArray(parsed)) return parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  if (typeof parsed === "string" && parsed.trim()) return [parsed.trim()];
+  return [];
 }
 
 function toCreator(row: typeof creators.$inferSelect): CreatorProfile {
@@ -75,7 +95,7 @@ function toCreator(row: typeof creators.$inferSelect): CreatorProfile {
   };
 }
 
-function toSummary(row: typeof deals.$inferSelect, creatorName: string): DealSummary {
+function toSummary(row: Pick<typeof deals.$inferSelect, "id" | "creatorId" | "brand" | "subtitle" | "status" | "amountDisplay" | "chipsJson" | "nextStep" | "visibleToCreator" | "needsCreator" | "isSeed" | "uploadEnabled" | "earningsChipText" | "earningsChipTone" | "pipelineCents" | "pipelineName" | "sortOrder" | "workflowStage" | "updatedAt" | "postDate" | "rushRevision">, creatorName: string): DealSummary {
   return {
     id: row.id,
     creatorId: row.creatorId,
@@ -142,6 +162,11 @@ function toDraft(row: typeof drafts.$inferSelect): DraftView {
     status: row.status,
     gmailThreadId: row.gmailThreadId,
     uploadedAt: row.uploadedAt,
+    mediaStored: row.mediaStored,
+    uploadError: row.uploadError,
+    previewUrl: row.mediaStored && row.status !== "uploading"
+      ? `/api/deals/${row.dealId}/drafts/${row.id}/media`
+      : null,
     isSeed: row.isSeed,
     review: null,
     safety: [],
@@ -232,7 +257,29 @@ async function creatorNameMap(db: PortalDb) {
 
 export async function listDealsForViewer(db: PortalDb, viewer: Viewer, creatorId: string | "all", names?: Map<string, string>) {
   const resolved = names ?? await creatorNameMap(db);
-  const rows = await db.select().from(deals).orderBy(asc(deals.sortOrder), asc(deals.brand));
+  const rows = await db.select({
+    id: deals.id,
+    creatorId: deals.creatorId,
+    brand: deals.brand,
+    subtitle: deals.subtitle,
+    status: deals.status,
+    amountDisplay: deals.amountDisplay,
+    chipsJson: deals.chipsJson,
+    nextStep: deals.nextStep,
+    visibleToCreator: deals.visibleToCreator,
+    needsCreator: deals.needsCreator,
+    isSeed: deals.isSeed,
+    uploadEnabled: deals.uploadEnabled,
+    earningsChipText: deals.earningsChipText,
+    earningsChipTone: deals.earningsChipTone,
+    pipelineCents: deals.pipelineCents,
+    pipelineName: deals.pipelineName,
+    sortOrder: deals.sortOrder,
+    workflowStage: deals.workflowStage,
+    updatedAt: deals.updatedAt,
+    postDate: deals.postDate,
+    rushRevision: deals.rushRevision,
+  }).from(deals).orderBy(asc(deals.sortOrder), asc(deals.brand));
   return rows
     .filter((row) => {
       if (!canSeeDeal(viewer, row)) return false;
@@ -291,9 +338,12 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
   const visible = viewer.role === "creator" ? contractRows.filter((row) => row.status === "approved") : contractRows;
   if (visible.length === 0) return [];
   const checklist = seesChecklist(viewer);
+  const ids = visible.map((row) => row.id);
   const checkRows = checklist
-    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, visible.map((row) => row.id)))
+    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, ids))
     : [];
+  const fileRows = await db.select({ contractId: contractFiles.contractId }).from(contractFiles).where(inArray(contractFiles.contractId, ids));
+  const stored = new Set(fileRows.map((row) => row.contractId));
   return visible.map((row) => ({
     id: row.id,
     version: row.version,
@@ -309,6 +359,7 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
     uploadedBy: row.uploadedBy,
     createdAt: row.createdAt,
     approvalId: checklist ? row.approvalId : null,
+    portalFile: stored.has(row.id),
     checks: checklist
       ? CONTRACT_CHECKS.map((item) => {
           const saved = checkRows.find((check) => check.contractId === row.id && check.item === item.id);
@@ -348,7 +399,7 @@ export async function getDealForViewer(db: PortalDb, viewer: Viewer, dealId: str
     gmailThreadId: row.gmailThreadId,
     rateLabel: managerView ? null : row.rateLabel,
     rateCents: managerView ? null : row.rateCents,
-    deliverables: parseJson<string[]>(row.deliverablesJson, []),
+    deliverables: stringList(row.deliverablesJson),
     usageRights: row.usageRights,
     brief: row.brief,
     briefUrl: row.briefUrl,
@@ -527,15 +578,30 @@ export function summarizeAnalytics(daily: DailyMetric[], posts: PostMetric[]) {
   };
 }
 
-export async function listDraftsSince(db: PortalDb, since: string | null, includeSeed: boolean) {
-  const filters = [ne(drafts.status, "uploading")];
-  if (since) filters.push(gt(drafts.uploadedAt, since));
+export async function listDraftsSince(
+  db: PortalDb,
+  since: string | null,
+  includeSeed: boolean,
+  includeUploading = false,
+) {
+  const filters = [];
+  if (!includeUploading) filters.push(ne(drafts.status, "uploading"));
+  if (since && includeUploading) {
+    const recent = or(
+      gt(drafts.uploadedAt, since),
+      and(eq(drafts.status, "uploading"), gt(drafts.createdAt, since)),
+    );
+    if (recent) filters.push(recent);
+  } else if (since) {
+    filters.push(gt(drafts.uploadedAt, since));
+  }
   if (!includeSeed) filters.push(eq(drafts.isSeed, false));
-  const rows = await db
-    .select()
-    .from(drafts)
-    .where(and(...filters))
-    .orderBy(desc(drafts.uploadedAt));
+  const order = includeUploading
+    ? desc(sql`coalesce(${drafts.uploadedAt}, ${drafts.createdAt})`)
+    : desc(drafts.uploadedAt);
+  const rows = filters.length
+    ? await db.select().from(drafts).where(and(...filters)).orderBy(order)
+    : await db.select().from(drafts).orderBy(order);
   const dealRows = rows.length
     ? await db.select().from(deals).where(inArray(deals.id, rows.map((row) => row.dealId)))
     : [];
@@ -560,6 +626,9 @@ export async function listDraftsSince(db: PortalDb, since: string | null, includ
       driveFileUrl: row.driveFileUrl,
       status: row.status,
       uploadedAt: row.uploadedAt,
+      createdAt: row.createdAt,
+      bytesReceived: row.bytesReceived,
+      uploadError: row.uploadError,
       isSeed: row.isSeed,
     };
   });
@@ -606,6 +675,8 @@ export async function insertDraft(
     status: input.status,
     gmailThreadId: input.gmailThreadId,
     uploadedAt: null,
+    mediaStored: false,
+    uploadError: null,
     isSeed: false,
     createdAt: timestamp,
   });
@@ -614,14 +685,70 @@ export async function insertDraft(
 export async function markDraftProgress(
   db: PortalDb,
   draftId: string,
-  input: { bytesReceived: number; status?: string; driveFileId?: string | null; driveFileUrl?: string | null },
+  input: {
+    bytesReceived: number;
+    status?: string;
+    driveFileId?: string | null;
+    driveFileUrl?: string | null;
+    mediaStored?: boolean;
+  },
 ) {
-  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived };
+  let uploadedAt: string | null = null;
+  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived, uploadError: null };
   if (input.status) {
     patch.status = input.status;
-    if (input.status !== "uploading") patch.uploadedAt = nowIso();
+    if (input.status !== "uploading") {
+      uploadedAt = nowIso();
+      patch.uploadedAt = uploadedAt;
+    }
   }
   if (input.driveFileId !== undefined) patch.driveFileId = input.driveFileId;
   if (input.driveFileUrl !== undefined) patch.driveFileUrl = input.driveFileUrl;
+  if (input.mediaStored !== undefined) patch.mediaStored = input.mediaStored;
   await db.update(drafts).set(patch).where(eq(drafts.id, draftId));
+  return { uploadedAt };
+}
+
+/** Remember why a draft is still "uploading" so a refresh and the bot can show it. */
+export async function noteDraftUploadError(db: PortalDb, draftId: string, message: string) {
+  const uploadError = message.replace(/\s+/g, " ").trim().slice(0, 400);
+  await db.update(drafts).set({ uploadError }).where(eq(drafts.id, draftId));
+}
+
+export async function setDraftDriveSession(
+  db: PortalDb,
+  draftId: string,
+  input: { uploadSessionUrl: string; driveFolderId: string | null },
+) {
+  await db
+    .update(drafts)
+    .set({ uploadSessionUrl: input.uploadSessionUrl, driveFolderId: input.driveFolderId })
+    .where(eq(drafts.id, draftId));
+}
+
+export async function insertPortalError(
+  db: PortalDb,
+  input: { ref: string; route: string; label: string; message: string; createdAt: string },
+) {
+  await db.insert(portalErrors).values({
+    id: crypto.randomUUID(),
+    ref: input.ref,
+    route: input.route,
+    label: input.label,
+    message: input.message,
+    createdAt: input.createdAt,
+  });
+}
+
+export async function listPortalErrors(db: PortalDb, ref?: string | null) {
+  const rows = ref
+    ? await db.select().from(portalErrors).where(eq(portalErrors.ref, ref)).orderBy(desc(portalErrors.createdAt))
+    : await db.select().from(portalErrors).orderBy(desc(portalErrors.createdAt));
+  return rows.slice(0, 50).map((row) => ({
+    ref: row.ref,
+    route: row.route,
+    label: row.label,
+    message: row.message,
+    createdAt: row.createdAt,
+  }));
 }

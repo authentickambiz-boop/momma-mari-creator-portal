@@ -8,12 +8,6 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/plans", destination: "/pricing", permanent: false },
-      { source: "/admin/world", destination: "/worlds", permanent: false },
-    ];
-  },
-  async rewrites() {
-    return [
-      { source: "/api/desktop/latest.json", destination: "/api/desktop/latest" },
     ];
   },
   serverExternalPackages: ["node:sqlite"],

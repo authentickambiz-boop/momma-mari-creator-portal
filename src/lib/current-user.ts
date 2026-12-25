@@ -8,9 +8,9 @@ import { findCreatorById, listCreators } from "./queries";
 import { creatorIsFree } from "./account-tier";
 import { profileIntakeMissing } from "./profile-intake";
 import { gather } from "./parallel";
+import { guardPortal } from "./portal-error";
 import { readSession, rememberSessionProfile, sessionProfileFresh, sessionCookieName, type SessionRecord } from "./session";
 import type { CreatorProfile, Viewer } from "./types";
-import { worldsReturnPath } from "./worlds/office-return";
 
 /** Managers see connection status only. Links, tokens, and passwords stay with the owner. */
 export function hideAccountCredentials(creator: CreatorProfile): CreatorProfile {
@@ -101,13 +101,9 @@ export const currentViewer = cache(async (): Promise<Viewer | null> => {
   return viewer;
 });
 
-export async function requireViewer(returnPath?: string) {
+export async function requireViewer() {
   const viewer = await currentViewer();
-  if (!viewer) {
-    const next = worldsReturnPath(returnPath);
-    if (next) redirect(`/login?next=${next}`);
-    redirect("/login");
-  }
+  if (!viewer) redirect("/login");
   return viewer;
 }
 
@@ -116,8 +112,10 @@ export async function loadPortal(requested: string | null, options?: { allowInco
   const db = await getDb();
   const creatorId = viewer.role === "creator" ? viewer.creatorId : null;
   const [creatorFree, intakeMissing, everyone] = await gather([
-    () => creatorId ? creatorIsFree(db, creatorId) : Promise.resolve(false),
-    () => creatorId && !options?.allowIncompleteProfile ? profileIntakeMissing(db, creatorId) : Promise.resolve(false),
+    () => creatorId ? guardPortal("account tier", false, () => creatorIsFree(db, creatorId)) : Promise.resolve(false),
+    () => creatorId && !options?.allowIncompleteProfile
+      ? guardPortal("profile intake", false, () => profileIntakeMissing(db, creatorId))
+      : Promise.resolve(false),
     () => listCreators(db),
   ]);
   if (!options?.allowIncompleteProfile && creatorId && !creatorFree && intakeMissing) redirect("/profile/intake");
