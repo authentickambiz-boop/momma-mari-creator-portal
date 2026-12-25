@@ -7,7 +7,8 @@ import { createBrandOffer, offerBudgetsFromRaw, respondToOffer } from "@/lib/bra
 import { publicImagePageUrl } from "@/lib/promo-image";
 import { promoErrorCode } from "@/lib/promo-notes";
 import { savePromoVisual } from "@/lib/promo-visuals";
-import { counterSharedOffer, passSharedOffer } from "@/lib/creator-interest";
+import { counterSharedOffer, passSharedOffer, questionSharedOffer } from "@/lib/creator-interest";
+
 import { offerErrorCode } from "@/lib/offer-notes";
 
 export async function createBrandOfferAction(formData: FormData) {
@@ -83,6 +84,20 @@ export async function counterSharedOfferAction(formData: FormData) {
   if (!viewer || viewer.role !== "creator" || !viewer.creatorId) redirect("/login");
   const db = await getDb();
   const result = await counterSharedOffer(db, {
+    dealId: String(formData.get("dealId") ?? ""),
+    creatorId: viewer.creatorId,
+    creatorName: viewer.name,
+    note: String(formData.get("note") ?? ""),
+  });
+  if (!result.ok) redirect(`/offers?offerError=${offerErrorCode(result.error)}`);
+  redirect("/offers?saved=1");
+}
+
+export async function questionSharedOfferAction(formData: FormData) {
+  const viewer = await currentViewer();
+  if (!viewer || viewer.role !== "creator" || !viewer.creatorId) redirect("/login");
+  const db = await getDb();
+  const result = await questionSharedOffer(db, {
     dealId: String(formData.get("dealId") ?? ""),
     creatorId: viewer.creatorId,
     creatorName: viewer.name,

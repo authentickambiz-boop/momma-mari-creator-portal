@@ -20,7 +20,7 @@ import type { Viewer } from "../src/lib/types";
 import { abby, admin, mariclare, openTestDb } from "./harness";
 
 const authentic: Viewer = {
-  email: "authentickam@example.com",
+  email: "authentickam@gmail.com",
   role: "creator",
   creatorId: "authentickam",
   name: "AuthenticKam",

@@ -29,7 +29,8 @@ export function PortalFrame({
   const query = (id: string) => (staff ? `?creator=${id}` : "");
   const tabs = visiblePortalTabs(viewer);
   const menu = accountMenuItems(viewer.role);
-  const homeHref = staff ? `/${query(viewedId === "all" ? "mariclare" : viewedId)}` : "/";
+  const homeCreator = viewedId === "all" ? (creators[0]?.id ?? "") : viewedId;
+  const homeHref = staff ? `/${homeCreator ? query(homeCreator) : ""}` : "/";
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
@@ -43,7 +44,7 @@ export function PortalFrame({
         <Link className="nav-apply" href="/apply" prefetch>Apply Now</Link>
       </nav>
       <div className="demo-bar">
-        Pilot. MariClare&apos;s deals are seed data from her inbox as of Oct 17, 2026. TBD means the emails don&apos;t say yet.
+        Pilot. Seed deals are sample data from Oct 17, 2026. TBD means the emails don&apos;t say yet.
       </div>
       <div className="portal-app">
       <aside className="portal-side">
@@ -83,7 +84,7 @@ export function PortalFrame({
         {viewer.role === "admin" && viewedId !== "all" ? (
           <div className="admin-banner">
             You&apos;re signed in as Kamron. This is {creators.find((creator) => creator.id === viewedId)?.name}&apos;s portal.
-            She can&apos;t see hidden deals or your notes.
+            They can&apos;t see hidden deals or your notes.
           </div>
         ) : null}
         {children}
