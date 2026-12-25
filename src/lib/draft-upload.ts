@@ -319,16 +319,13 @@ export async function receiveDraftChunk(
     await notifyDraftUploaded(db, {
       draftId: draft.id,
       dealId: deal.id,
-      brand: deal.brand,
+      brandName: deal.brand,
       creatorId: deal.creatorId,
+      dueDate: deal.draftDue,
       version: draft.version,
-      filename: draft.filename,
-      mimeType: draft.mimeType,
-      sizeBytes: draft.sizeBytes,
-      driveFileId: finished.driveFileId,
-      driveFileUrl: finished.driveFileUrl,
+      fileName: draft.filename,
       uploadedAt: finished.uploadedAt,
-      fallbackEmail: viewer.email,
+      fallbackName: viewer.name,
     });
     return { status: 200, body };
   }
@@ -351,16 +348,13 @@ export async function receiveDraftChunk(
   await notifyDraftUploaded(db, {
     draftId: draft.id,
     dealId: deal.id,
-    brand: deal.brand,
+    brandName: deal.brand,
     creatorId: deal.creatorId,
+    dueDate: deal.draftDue,
     version: draft.version,
-    filename: draft.filename,
-    mimeType: draft.mimeType,
-    sizeBytes: draft.sizeBytes,
-    driveFileId: "demo-not-uploaded",
-    driveFileUrl: null,
+    fileName: draft.filename,
     uploadedAt: saved.uploadedAt,
-    fallbackEmail: viewer.email,
+    fallbackName: viewer.name,
   });
   return { status: 200, body };
 }
