@@ -1,5 +1,5 @@
 import { creatorInterestAction } from "@/app/actions";
-import { counterSharedOfferAction, createBrandOfferAction, passSharedOfferAction, respondToOfferAction } from "@/app/offer-actions";
+import { counterSharedOfferAction, createBrandOfferAction, passSharedOfferAction, questionSharedOfferAction, respondToOfferAction } from "@/app/offer-actions";
 import { CreatorDealReviewCard } from "@/components/creator-deal-review";
 import { PortalFrame } from "@/components/portal-frame";
 import { TagPicker } from "@/components/tag-picker";
@@ -20,7 +20,7 @@ import Link from "next/link";
 const REVIEW_NOTES: Record<string, string> = {
   saved: "Your answer is saved. Nothing was emailed.",
   role: "Only the creator can answer this offer.",
-  choice: "Choose accept, counter, or pass.",
+  choice: "Choose accept, counter, pass, or a question.",
   missing: "That offer is not on your list.",
   own: "You can only answer your own offers.",
   answered: "You already answered this offer.",
@@ -43,7 +43,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
   const inbox = creatorView ? await listCreatorOffers(portal.db, portal.viewer) : [];
   const reviews = creatorView && portal.viewer.creatorId ? await listCreatorDealReviews(portal.db, portal.viewer.creatorId) : [];
   const shared = creatorView ? await listSharedOffers(portal.db, portal.viewer) : [];
-  const openInbox = inbox.filter((offer) => offer.response === "pending" || offer.response === "question");
+  const openInbox = inbox.filter((offer) => offer.response === "pending" || offer.response === "question" || offer.response === "asked");
   const openReviews = reviews.filter(creatorReviewNeedsAction);
   const board = portal.viewer.role === "admin" ? await listOfferBoard(portal.db, portal.viewer) : [];
   const offerVisuals = await promoViewsForOffers(portal.db, [
@@ -78,7 +78,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
       tab="offers"
       creators={portal.creators}
       viewedId={portal.viewedId}
-      hello={<div className="hello"><div><h1>Brand offers</h1><p>{creatorView ? "New offers Kamron shared. Say you're interested, pass, or suggest a counter. Your minimum stays private. Nothing is emailed." : "Save a brand offer for the creators whose minimum and monthly cap fit. Lowest rank goes first. Nothing is emailed."}</p></div></div>}
+      hello={<div className="hello"><div><h1>Brand offers</h1><p>{creatorView ? "New offers Kamron shared. Say you're interested, pass, suggest a counter, or ask a question. Your minimum stays private. Nothing is emailed." : "Save a brand offer for the creators whose minimum and monthly cap fit. Lowest rank goes first. Nothing is emailed."}</p></div></div>}
     >
       {params.saved ? <p className="note">Saved. Nothing was emailed.</p> : null}
       {params.promo === "saved" ? <p className="note">Product image saved. Nothing was emailed.</p> : null}
@@ -98,7 +98,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
               <p>{offer.startsOn || "Start TBD"} to {offer.endsOn || "end TBD"}</p>
               <p>The brand will pay {formatMoney(offer.budgetCents)} for this.</p>
               {offer.contactName ? <p className="note">Contact: {offer.contactName}</p> : null}
-              {offer.question ? <p className="note">Counter you suggested: {offer.question}</p> : null}
+              {offer.question ? <p className="note">{offer.response === "asked" ? "Question you asked" : "Counter you suggested"}: {offer.question}</p> : null}
               <p className="note"><Link href={`/offers/${offer.campaignId}`}>Product detail</Link></p>
               <div className="deal-review-actions">
                 {slotReason ? null : (
@@ -108,7 +108,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
                     <button className="btn" type="submit">I&apos;m interested</button>
                   </form>
                 )}
-                {offer.response === "pending" ? (
+                {offer.response === "pending" || offer.response === "asked" ? (
                   <form action={respondToOfferAction} className="stack">
                     <input type="hidden" name="allocationId" value={offer.id} />
                     <input type="hidden" name="decision" value="question" />
@@ -116,6 +116,16 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
                       <textarea name="question" rows={2} />
                     </label>
                     <button className="btn ghost" type="submit">Suggest a counter</button>
+                  </form>
+                ) : null}
+                {offer.response === "pending" || offer.response === "question" ? (
+                  <form action={respondToOfferAction} className="stack">
+                    <input type="hidden" name="allocationId" value={offer.id} />
+                    <input type="hidden" name="decision" value="asked" />
+                    <label>I have a question
+                      <textarea name="question" rows={2} />
+                    </label>
+                    <button className="btn ghost" type="submit">Question</button>
                   </form>
                 ) : null}
                 <form action={respondToOfferAction}>
@@ -148,6 +158,13 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
                     <textarea name="note" rows={2} />
                   </label>
                   <button className="btn ghost" type="submit">Suggest a counter</button>
+                </form>
+                <form action={questionSharedOfferAction} className="stack">
+                  <input type="hidden" name="dealId" value={offer.id} />
+                  <label>I have a question
+                    <textarea name="note" rows={2} />
+                  </label>
+                  <button className="btn ghost" type="submit">Question</button>
                 </form>
                 <form action={passSharedOfferAction}>
                   <input type="hidden" name="dealId" value={offer.id} />

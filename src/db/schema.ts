@@ -1851,3 +1851,30 @@ export const portalErrors = sqliteTable("portal_errors", {
   message: text("message").notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+export const creatorDealLog = sqliteTable("creator_deal_log", {
+  id: text("id").primaryKey(),
+  creatorId: text("creator_id").notNull(),
+  brand: text("brand").notNull(),
+  title: text("title"),
+  stage: text("stage").notNull(),
+  amountDisplay: text("amount_display"),
+  contact: text("contact"),
+  deliverables: text("deliverables"),
+  notes: text("notes"),
+  dueOn: text("due_on"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const creatorStartChecklists = sqliteTable("creator_start_checklists", {
+  creatorId: text("creator_id").primaryKey(),
+  w9ReadyAt: text("w9_ready_at"),
+  payoutMethod: text("payout_method"),
+  payoutReadyAt: text("payout_ready_at"),
+  handlesReadyAt: text("handles_ready_at"),
+  guidelinesAckedAt: text("guidelines_acked_at"),
+  walkthroughDoneAt: text("walkthrough_done_at"),
+  readyForDealsAt: text("ready_for_deals_at"),
+  updatedAt: text("updated_at").notNull(),
+});

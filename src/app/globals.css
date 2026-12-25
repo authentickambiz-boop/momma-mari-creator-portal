@@ -1640,6 +1640,9 @@ p.note.empty, .empty-state {
   .deal-group-head h2 { font-size: 24px; }
 }
 
+.creator-self-serve { margin-bottom: 14px; }
+.creator-self-serve .btn, .deal-review-actions .btn { min-height: 44px; }
+
 @media (max-width: 820px) {
   .pipeline-swipe { display: block; }
   .pipeline-board { grid-auto-columns: 88%; }

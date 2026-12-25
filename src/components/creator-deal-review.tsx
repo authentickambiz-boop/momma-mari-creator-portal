@@ -36,7 +36,7 @@ export function CreatorDealReviewCard({
             <p className="note">{offer.contactEmail}</p>
             {closed ? (
               <p className="note">{dealReviewLabel(offer.decision)}. Nothing to accept.</p>
-            ) : offer.decision ? (
+            ) : offer.decision && offer.decision !== "question" ? (
               <p>Your answer: {dealReviewLabel(offer.decision)}{offer.counterNote ? `. ${offer.counterNote}` : ""}</p>
             ) : choices.length === 0 ? (
               <p className="note">For your information. Nothing to accept.</p>
@@ -64,6 +64,16 @@ export function CreatorDealReviewCard({
                     <input type="hidden" name="offerId" value={offer.id} />
                     <input type="hidden" name="decision" value="pass" />
                     <button className="btn ghost" type="submit">Pass</button>
+                  </form>
+                ) : null}
+                {choices.includes("question") ? (
+                  <form action={decideDealReviewAction} className="stack">
+                    <input type="hidden" name="offerId" value={offer.id} />
+                    <input type="hidden" name="decision" value="question" />
+                    <label>I have a question
+                      <textarea name="note" rows={2} defaultValue={offer.decision === "question" ? offer.counterNote ?? "" : ""} />
+                    </label>
+                    <button className="btn ghost" type="submit">Question</button>
                   </form>
                 ) : null}
               </div>

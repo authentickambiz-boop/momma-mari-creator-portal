@@ -25,6 +25,7 @@ import { adminDisplayName, adminEmails, canSeeDeal } from "./authz";
 import { findManagerByEmail } from "./managers";
 import { CONTRACT_CHECKS, signingFormatLabel } from "./contract-shared";
 import { firstEmail, interestContextForDeal } from "./creator-interest";
+import { stripPaymentForCreator } from "./rbac-scope";
 import { safetyForDeal } from "./safety";
 import { reviewsForDeal } from "./video-review";
 import { shipmentStatusLabel, trackingUrl } from "./fulfillment";
@@ -146,7 +147,7 @@ function toPayment(row: typeof payments.$inferSelect): PaymentView {
 
 function paymentForViewer(row: typeof payments.$inferSelect, viewer: Viewer): PaymentView | null {
   if (viewer.role === "manager") return null;
-  return toPayment(row);
+  return stripPaymentForCreator(toPayment(row), viewer);
 }
 
 function toDraft(row: typeof drafts.$inferSelect): DraftView {

@@ -320,12 +320,15 @@ export async function respondToOffer(
     return { ok: false as const, error: "Open this from your own sign-in." };
   }
   const decision = input.decision;
-  if (decision !== "accepted" && decision !== "declined" && decision !== "question") {
-    return { ok: false as const, error: "Choose I'm interested, pass, or a counter." };
+  if (decision !== "accepted" && decision !== "declined" && decision !== "question" && decision !== "asked") {
+    return { ok: false as const, error: "Choose I'm interested, pass, a counter, or a question." };
   }
   const question = input.question?.trim().slice(0, 500) ?? "";
   if (decision === "question" && !question) {
     return { ok: false as const, error: "Write the counter you want Kamron to ask for." };
+  }
+  if (decision === "asked" && !question) {
+    return { ok: false as const, error: "Write your question." };
   }
   const rows = await db.select().from(campaignAllocations).where(eq(campaignAllocations.id, input.allocationId));
   const row = rows[0];
@@ -343,7 +346,7 @@ export async function respondToOffer(
   const timestamp = nowIso();
   await db.update(campaignAllocations).set({
     response: decision,
-    question: decision === "question" ? question : row.question,
+    question: decision === "question" || decision === "asked" ? question : row.question,
     respondedAt: timestamp,
   }).where(eq(campaignAllocations.id, row.id));
   const dealWrite = await applyOfferToDeal(db, viewer, offer, row, decision, question);
@@ -355,7 +358,7 @@ export async function respondToOffer(
       updatedAt: timestamp,
     }).where(eq(deals.id, dealWrite.dealId));
   }
-  const outcome = decision === "accepted" ? "accepted" : decision === "declined" ? "declined" : "counter";
+  const outcome = decision === "accepted" ? "accepted" : decision === "declined" ? "declined" : decision === "asked" ? "question" : "counter";
   await upsertBrandCrm(db, {
     brand: offer.brand,
     creatorId: viewer.creatorId,
@@ -371,7 +374,9 @@ export async function respondToOffer(
     ? `${viewer.name} accepted ${offer.brand}. It's on Brand deals.`
     : decision === "declined"
       ? `${viewer.name} passed on ${offer.brand}.`
-      : `${viewer.name} suggested a counter on ${offer.brand}. ${question}`;
+      : decision === "asked"
+        ? `${viewer.name} asked a question about ${offer.brand}. ${question}`
+        : `${viewer.name} suggested a counter on ${offer.brand}. ${question}`;
   await notifyStaff(db, { kind: "offer_response", creatorId: viewer.creatorId, message: lead });
   return { ok: true as const };
 }
@@ -412,7 +417,7 @@ async function applyOfferToDeal(
     amountDisplay: formatMoney(allocation.amountCents),
     rateCents: allocation.amountCents,
     updatedAt: timestamp,
-    nextStep: decision === "question" ? question : null,
+    nextStep: decision === "question" || decision === "asked" ? question : null,
   };
   if (!deal) {
     const sort = rows.reduce((max, row) => Math.max(max, row.sortOrder), 0) + 1;

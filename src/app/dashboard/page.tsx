@@ -34,6 +34,7 @@ import { queueUsageRenewalDrafts } from "@/lib/usage-renewal";
 import { syncPostedUsageNotices } from "@/lib/usage-extension";
 import { listDealsForViewer } from "@/lib/queries";
 import { listCreatorSigning, signedCreatorNote } from "@/lib/signed-creators";
+import { listStartChecklistProgress } from "@/lib/creator-start-checklist";
 
 function ApplicationsCard({ applications, note }: { applications: CreatorApplicationView[]; note: string | null }) {
   return (
@@ -151,7 +152,7 @@ const TODO_NOTES: Record<string, string> = {
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ creator?: string; growthError?: string; saved?: string; invite?: string; apply?: string; applyError?: string; signed?: string; todo?: string; niche?: string }> }) {
   const params = await searchParams;
-  const portal = await loadPortal(params.creator ?? null);
+  const portal = await loadPortal(params.creator ?? "all");
   const inviteNote = inviteErrorNote(params.invite);
   const signedNote = signedCreatorNote(params.signed);
   const notices = <DashboardNotices growthError={params.growthError} saved={params.saved} />;
@@ -269,6 +270,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const nicheFilter = nicheIdFromInput(params.niche ?? "");
   const roster = await listAdminRoster(portal.db);
   const rosterRows = nicheFilter ? roster.filter((row) => rosterMatchesNiche(row, nicheFilter)) : roster;
+  const onboardingProgress = await listStartChecklistProgress(portal.db, portal.viewer);
+  const onboardingById = new Map(onboardingProgress.map((row) => [row.creatorId, row]));
   const openDeals = new Map(dash.utilization.map((row) => [row.creatorId, row]));
   return (
     <PortalFrame
@@ -349,15 +352,17 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <button className="btn" type="submit">Filter</button>
         </form>
         <table>
-          <thead><tr><th>Creator</th><th>Niches</th><th>Open deals</th><th>Meets bar</th></tr></thead>
+          <thead><tr><th>Creator</th><th>Niches</th><th>Open deals</th><th>Onboarding</th><th>Meets bar</th></tr></thead>
           <tbody>
             {rosterRows.map((row) => {
               const open = openDeals.get(row.creatorId);
+              const onboard = onboardingById.get(row.creatorId);
               return (
                 <tr key={row.creatorId}>
                   <td>{row.name}</td>
                   <td>{row.niches.join(", ") || "—"}</td>
                   <td>{open ? `${open.openDeals} open of ${open.maxDeals} a month` : "—"}</td>
+                  <td>{onboard ? `${onboard.doneCount} of ${onboard.total}` : "—"}</td>
                   <td>{row.meetsBar ? "Meets bar" : ""}</td>
                 </tr>
               );

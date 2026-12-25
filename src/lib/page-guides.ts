@@ -28,8 +28,8 @@ export const PAGE_GUIDES: { [K in PortalTab]: PageGuide } = {
     steps: [
       "Read the line under the title. It says how many deals are moving and how many need you.",
       "Open a deal to see the brief, the dates, and what to upload.",
-      "If a callout says an offer is waiting, open Offers and answer it there.",
-      "Staff can switch creators at the top. All creators is the roster you are allowed to see.",
+      "If an offer is waiting, open Offers and answer it there.",
+      "Creators stay on their own deals. Staff can switch creators from the roster.",
     ],
   },
   learn: {
@@ -256,10 +256,34 @@ export const PAGE_GUIDES: { [K in PortalTab]: PageGuide } = {
     purpose: "Offers that are still waiting for an answer. Brand deals is for the work after someone says yes.",
     principle: "A creator's minimum stays private. Saving or answering an offer does not send email.",
     steps: [
-      "Creators read what the brand will pay, then say they are interested, suggest a counter, or pass.",
+      "Creators read what the brand will pay, then say they are interested, suggest a counter, ask a question, or pass.",
       "A pass stays in the portal. It does not email the brand by itself.",
       "The owner saves an offer for creators whose minimum and monthly cap fit. Lowest rank goes first.",
       "Leave someone off when the fit is wrong.",
+    ],
+  },
+  "deal-log": {
+    id: "deal-log",
+    who: "Creators log their own personal deals. The owner can read every log.",
+    purpose: "A private list of brand deals that sit outside the agency workflow.",
+    principle: "This log does not start a contract, a payout, or an email. Agency deals stay on Brand deals.",
+    steps: [
+      "Add a brand, a stage, and any notes you want to keep.",
+      "Move the stage as the deal changes. Paid and archived stay on the log.",
+      "The owner can open another creator's log from the roster switcher. Creators only see their own.",
+      "Media kit and analytics stay on their own pages.",
+    ],
+  },
+  onboarding: {
+    id: "onboarding",
+    who: "Newly signed creators, and the owner watching roster progress.",
+    purpose: "A saveable checklist for tax info, payouts, handles, guidelines, and readiness.",
+    principle: "Each step saves on this sign-in. Nothing is emailed, and a creator only sees their own checklist.",
+    steps: [
+      "Upload a W-9 on Payouts, or mark tax info ready here.",
+      "Save a payout method. Handles and media kit stats can be filled on those pages.",
+      "Read the brand-safety notes, then acknowledge them.",
+      "Finish the walkthrough when you are ready for brand deals.",
     ],
   },
   gifts: {

@@ -8,7 +8,9 @@ import { freeDealSlotCode } from "@/lib/free-deal-slot";
 
 const CODES: Record<string, string> = {
   "Only the creator can answer this offer.": "role",
-  "Choose accept, counter, or pass.": "choice",
+  "Choose accept, counter, pass, or a question.": "choice",
+  "Write your question.": "choice",
+  "Write the counter you want Kamron to ask for.": "choice",
   "That offer is not on your list.": "missing",
   "You can only answer your own offers.": "own",
   "You already answered this offer.": "answered",

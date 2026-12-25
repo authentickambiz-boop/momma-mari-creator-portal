@@ -151,6 +151,35 @@ export function creatorNeedsYou(rows: { id: string; brand: string; visibleToCrea
     }));
 }
 
+const CREATOR_STALE_STAGES = new Set([
+  "cancelled",
+  "creator_declined",
+  "brand_quiet",
+  "on_hold",
+  "paid",
+]);
+
+/** Stale, expired, paid, or archived cards stay out of the creator's active home view. */
+export function creatorDealIsStale(deal: {
+  visibleToCreator: boolean;
+  workflowStage: string | null;
+  status?: string | null;
+}) {
+  if (!deal.visibleToCreator) return true;
+  if (deal.status === "paid" || deal.workflowStage === "paid") return true;
+  if (deal.workflowStage && CREATOR_STALE_STAGES.has(deal.workflowStage)) return true;
+  if (deal.status === "cancelled") return true;
+  return false;
+}
+
+export function creatorActiveDeals<T extends { visibleToCreator: boolean; workflowStage: string | null; status?: string | null; uploadEnabled?: boolean; needsCreator?: boolean }>(deals: T[]) {
+  return deals.filter((deal) => !creatorDealIsStale(deal));
+}
+
+export function creatorUploadQueue<T extends { visibleToCreator: boolean; workflowStage: string | null; status?: string | null; uploadEnabled?: boolean }>(deals: T[]) {
+  return creatorActiveDeals(deals).filter((deal) => deal.uploadEnabled);
+}
+
 export function isAiTier(value: string): value is AiTier {
   return value === "Basic" || value === "Plus" || value === "Pro";
 }

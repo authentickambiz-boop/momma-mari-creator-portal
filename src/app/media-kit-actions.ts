@@ -6,13 +6,16 @@ import { currentViewer } from "@/lib/current-user";
 import { kitErrorCode } from "@/lib/kit-notes";
 import { saveMediaKit } from "@/lib/media-kit";
 import { PLATFORM_METRICS } from "@/lib/platforms";
+import { mutationCreatorId } from "@/lib/rbac-scope";
 
 export async function saveMediaKitAction(formData: FormData) {
   const viewer = await currentViewer();
   if (!viewer) redirect("/login");
   const db = await getDb();
+  const creatorId = mutationCreatorId(viewer, String(formData.get("creatorId") ?? ""));
+  if (!creatorId) redirect("/media-kit?kitError=own");
   const result = await saveMediaKit(db, viewer, {
-    creatorId: String(formData.get("creatorId") ?? ""),
+    creatorId,
     published: formData.get("published") === "1",
     displayName: String(formData.get("displayName") ?? ""),
     bio: String(formData.get("bio") ?? ""),
