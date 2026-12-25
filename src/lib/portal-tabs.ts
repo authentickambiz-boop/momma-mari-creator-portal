@@ -22,6 +22,8 @@ export const PORTAL_TABS = [
   { id: "campaigns", href: "/campaigns", label: "Campaigns" },
   { id: "commission", href: "/commission", label: "Commission" },
   { id: "offers", href: "/offers", label: "Offers" },
+  { id: "deal-log", href: "/deal-log", label: "My deal log" },
+  { id: "onboarding", href: "/start", label: "Onboarding" },
   { id: "gifts", href: "/gifts", label: "Free products" },
   { id: "review", href: "/review", label: "Review" },
   { id: "access", href: "/access", label: "Access" },
@@ -61,6 +63,8 @@ export function visiblePortalTabs(viewer: Viewer) {
     if (item.id === "campaigns") return viewer.role === "admin" || viewer.role === "manager";
     if (item.id === "commission") return viewer.role === "creator" || viewer.role === "admin";
     if (item.id === "offers") return viewer.role === "admin" || viewer.role === "creator";
+    if (item.id === "deal-log") return viewer.role === "admin" || viewer.role === "creator";
+    if (item.id === "onboarding") return viewer.role === "admin" || viewer.role === "creator";
     if (item.id === "gifts") return viewer.role === "admin" || viewer.role === "creator";
     if (item.id === "review") return viewer.role === "admin";
     if (item.id === "access") return viewer.role === "admin" || viewer.role === "manager";

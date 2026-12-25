@@ -15,14 +15,15 @@ import { welcomeChecklist } from "@/lib/welcome-checklist";
 import { dismissChecklistAction } from "@/app/free-actions";
 import { ensureInviteCode } from "@/lib/signup-codes";
 import { analyticsBoard, withJulyHeadline } from "@/lib/analytics-snapshots";
-import { countOwnPayouts, creatorBrandDealNeedsAction, creatorHomeCards, creatorNeedsYou, firstName } from "@/lib/creator-home";
+import { countOwnPayouts, creatorActiveDeals, creatorBrandDealNeedsAction, creatorHomeCards, creatorNeedsYou, creatorUploadQueue, firstName } from "@/lib/creator-home";
+import { CreatorSelfServeDashboard } from "@/components/creator-self-serve-dashboard";
 import { listManagerNotices, needsYou } from "@/lib/managers";
 import { listUnreadNotices } from "@/lib/onboarding";
 import { listUnreadCreatorNotices } from "@/lib/video-review";
 import { getDealForViewer, listDealsForViewer } from "@/lib/queries";
 import { listCreatorOffers } from "@/lib/brand-offers";
 import { CreatorTodos } from "@/components/creator-todos";
-import { CREATOR_REVIEW_EMPTY, creatorReviewNeedsAction, listCreatorDealReviews } from "@/lib/creator-deal-review";
+import { creatorReviewNeedsAction, listCreatorDealReviews } from "@/lib/creator-deal-review";
 import { listCreatorOpenTasks } from "@/lib/creator-tasks";
 import { ensureCreatorDeposits, ensureOpenDeposits } from "@/lib/brand-deposits";
 import { questionnaireFor } from "@/lib/questionnaire";
@@ -140,10 +141,12 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
       ? need
       : [];
   const todoNote = params.todo ? TODO_NOTES[params.todo] ?? TODO_NOTES["1"] : null;
-  const offersWaiting = brandOffers.filter((offer) => offer.response === "pending" || offer.response === "question");
+  const offersWaiting = brandOffers.filter((offer) => offer.response === "pending" || offer.response === "question" || offer.response === "asked");
   const reviewWaiting = dealReviews.filter(creatorReviewNeedsAction);
   const pendingReviews = dealReviews.some((offer) => !offer.decision);
-  const actionDeals = creatorHome ? deals.filter(creatorBrandDealNeedsAction) : deals;
+  const liveDeals = creatorHome ? creatorActiveDeals(deals) : deals;
+  const actionDeals = creatorHome ? liveDeals.filter(creatorBrandDealNeedsAction) : deals;
+  const uploadQueue = creatorHome ? creatorUploadQueue(liveDeals) : [];
   if (!freeHome && quiz && !quiz.finished && !quiz.paused && !pendingReviews) {
     redirect(params.checkout === "success" ? "/onboarding?checkout=success" : "/onboarding");
   }
@@ -197,8 +200,15 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
       {inviteErrorNote(params.invite) ? <p className="private-note">{inviteErrorNote(params.invite)}</p> : null}
       {params.noticeError ? <p className="note alert" role="alert">{noticeErrorNote(params.noticeError) ?? "That notice was not dismissed. Nothing was changed."}</p> : null}
       {platformInvites.map((invite) => <PlatformInviteCard key={invite.id} invite={invite} />)}
+      {creatorHome ? (
+        <CreatorSelfServeDashboard
+          uploadQueue={uploadQueue}
+          activeDeals={actionDeals}
+          offersWaiting={offersWaiting.length + reviewWaiting.length}
+        />
+      ) : null}
       {creatorHome && !freeHome ? <CreatorTodos tasks={openTasks} note={todoNote} /> : null}
-      {creatorHome && offersWaiting.length + reviewWaiting.length > 0 ? (
+      {!creatorHome && offersWaiting.length + reviewWaiting.length > 0 ? (
         <div className="callout">
           <b>{offersWaiting.length + reviewWaiting.length === 1 ? "A brand offer is in your inbox." : `${offersWaiting.length + reviewWaiting.length} brand offers are in your inbox.`}</b>{" "}
           <Link href="/offers">Open offers</Link>
@@ -223,7 +233,7 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
           </form>
         </div>
       ))}
-      {cards.length > 0 ? (
+      {!creatorHome && cards.length > 0 ? (
         <div className="home-cards">
           {cards.map((card) => (
             <Link key={`${card.href}|${card.title}|${card.status}`} href={card.href} className="home-card">
@@ -233,16 +243,16 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
           ))}
         </div>
       ) : null}
-      {portal.viewed ? (
+      {!creatorHome && portal.viewed ? (
         <HomeDesk
-          deals={creatorHome ? actionDeals : deals}
-          needs={creatorHome ? actionDeals : needDeals}
+          deals={deals}
+          needs={needDeals}
           payoutPending={payoutsPending}
           assistant={selected?.nextStep ?? null}
         />
       ) : null}
       {creatorHome && creatorNeed.length === 0 ? <p className="note empty">Nothing needs you this week.</p> : null}
-      {creatorNeed.length > 0 ? (
+      {!creatorHome && creatorNeed.length > 0 ? (
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="sec-title">Needs you</div>
           <ul className="timeline">
@@ -288,19 +298,21 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
           </form>
         </div>
       ))}
+      {!creatorHome ? (
       <div id="deals">
       <DealBoard
-        deals={creatorHome ? actionDeals : deals}
+        deals={deals}
         selected={selected}
         showDetail={false}
         listNote={portal.viewed?.listNote ?? null}
         creatorQuery={creatorQuery}
-        emptyCopy={creatorHome ? CREATOR_REVIEW_EMPTY : null}
+        emptyCopy={null}
         visuals={visuals}
         dealSlotReason={dealSlotReason}
         {...dealPowers(portal.viewer)}
       />
       </div>
+      ) : null}
     </PortalFrame>
   );
 }

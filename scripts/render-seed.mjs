@@ -76,7 +76,7 @@ const creators = [
   {
     id: "authentickam",
     name: "AuthenticKam",
-    email: "authentickam@example.com",
+    email: "authentickam@gmail.com",
     handles: null,
     kids_ages: null,
     payout_method: null,

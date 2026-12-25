@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getDb } from "@/db/getDb";
 import { adminDisplayName, resolveViewedCreator } from "./authz";
 import { assignedCreatorIds, findManagerByEmail } from "./managers";
@@ -9,8 +9,10 @@ import { creatorIsFree } from "./account-tier";
 import { profileIntakeMissing } from "./profile-intake";
 import { gather } from "./parallel";
 import { guardPortal } from "./portal-error";
+import { creatorAskedForOther, stripCreatorProfile } from "./rbac-scope";
 import { readSession, rememberSessionProfile, sessionProfileFresh, sessionCookieName, type SessionRecord } from "./session";
 import type { CreatorProfile, Viewer } from "./types";
+import type { PortalDb } from "@/db";
 
 /** Managers see connection status only. Links, tokens, and passwords stay with the owner. */
 export function hideAccountCredentials(creator: CreatorProfile): CreatorProfile {
@@ -107,22 +109,35 @@ export async function requireViewer() {
   return viewer;
 }
 
+/** Roster rows a signed-in viewer is allowed to receive. Creators get only their own stripped profile. */
+export async function portalCreatorsForViewer(db: PortalDb, viewer: Viewer) {
+  if (viewer.role === "creator") {
+    if (!viewer.creatorId) return [] as CreatorProfile[];
+    const own = await findCreatorById(db, viewer.creatorId);
+    return own ? [stripCreatorProfile(own, viewer)] : [];
+  }
+  const everyone = await listCreators(db);
+  if (viewer.role === "manager") {
+    return everyone
+      .filter((creator) => (viewer.assignedCreatorIds ?? []).includes(creator.id))
+      .map(hideAccountCredentials);
+  }
+  return everyone;
+}
+
 export async function loadPortal(requested: string | null, options?: { allowIncompleteProfile?: boolean }) {
   const viewer = await requireViewer();
   const db = await getDb();
+  if (creatorAskedForOther(viewer, requested)) notFound();
   const creatorId = viewer.role === "creator" ? viewer.creatorId : null;
-  const [creatorFree, intakeMissing, everyone] = await gather([
+  const [creatorFree, intakeMissing, creators] = await gather([
     () => creatorId ? guardPortal("account tier", false, () => creatorIsFree(db, creatorId)) : Promise.resolve(false),
     () => creatorId && !options?.allowIncompleteProfile
       ? guardPortal("profile intake", false, () => profileIntakeMissing(db, creatorId))
       : Promise.resolve(false),
-    () => listCreators(db),
+    () => portalCreatorsForViewer(db, viewer),
   ]);
   if (!options?.allowIncompleteProfile && creatorId && !creatorFree && intakeMissing) redirect("/profile/intake");
-  const assigned = viewer.role === "manager"
-    ? everyone.filter((creator) => (viewer.assignedCreatorIds ?? []).includes(creator.id))
-    : everyone;
-  const creators = viewer.role === "manager" ? assigned.map(hideAccountCredentials) : assigned;
   const viewedId = resolveViewedCreator(
     viewer,
     requested,

@@ -10,7 +10,7 @@ import type { Viewer } from "./types";
 
 type Result<T> = { ok: true } & T | { ok: false; status: number; error: string };
 
-export const DEAL_REVIEW_DECISIONS = ["accept", "counter", "pass"] as const;
+export const DEAL_REVIEW_DECISIONS = ["accept", "counter", "pass", "question"] as const;
 export type DealReviewDecision = (typeof DEAL_REVIEW_DECISIONS)[number];
 
 export type ReviewMode = "counter" | "info";
@@ -58,10 +58,10 @@ export function dealReviewLabel(decision: string | null) {
 export function reviewChoices(mode: string | null, decision: string | null): DealReviewDecision[] {
   const status = offerReviewStatus(decision);
   if (status === "passed" || status === "declined" || status === "accepted" || status === "countered") return [];
-  if (decision) return [];
+  if (decision && decision !== "question") return [];
   if (mode === "info") return [];
-  if (mode === "counter") return ["counter"];
-  return ["accept", "counter", "pass"];
+  if (mode === "counter") return ["counter", "question"];
+  return ["accept", "counter", "pass", "question"];
 }
 
 export const CREATOR_REVIEW_EMPTY = "Nothing needs you right now";
@@ -183,7 +183,7 @@ export async function decideCreatorDealReview(
     return { ok: false, status: 403, error: "Only the creator can answer this offer." };
   }
   if (!isDealReviewDecision(input.decision)) {
-    return { ok: false, status: 400, error: "Choose accept, counter, or pass." };
+    return { ok: false, status: 400, error: "Choose accept, counter, pass, or a question." };
   }
   const rows = await db.select().from(creatorOfferReviews).where(eq(creatorOfferReviews.id, input.offerId));
   const offer = rows[0];
@@ -191,8 +191,8 @@ export async function decideCreatorDealReview(
   if (offer.creatorId !== input.creatorId) {
     return { ok: false, status: 403, error: "You can only answer your own offers." };
   }
-  if (offer.decision) return { ok: false, status: 409, error: "You already answered this offer." };
-  const allowed = reviewChoices(offer.reviewMode, null);
+  if (offer.decision && offer.decision !== "question") return { ok: false, status: 409, error: "You already answered this offer." };
+  const allowed = reviewChoices(offer.reviewMode, offer.decision);
   if (!allowed.includes(input.decision)) {
     return {
       ok: false,
@@ -202,7 +202,10 @@ export async function decideCreatorDealReview(
   }
   const before = (await db.select().from(approvalEmails)).length;
   const timestamp = nowIso();
-  const note = input.decision === "counter" ? input.note?.trim().slice(0, 500) || null : null;
+  const note = input.decision === "counter" || input.decision === "question" ? input.note?.trim().slice(0, 500) || null : null;
+  if ((input.decision === "counter" || input.decision === "question") && !note) {
+    return { ok: false, status: 400, error: input.decision === "question" ? "Write your question." : "Write the counter you want Kamron to ask for." };
+  }
   if (input.decision === "accept" && input.creatorId) {
     const slot = await freeDealSlot(db, input.creatorId);
     if (!slot.allowed && slot.reason) return { ok: false, status: 409, error: slot.reason };
@@ -224,7 +227,9 @@ export async function decideCreatorDealReview(
     ? `${name} accepted ${offer.brand}. It's on Brand deals.`
     : input.decision === "pass"
       ? `${name} passed on ${offer.brand}.`
-      : `${name} suggested a counter on ${offer.brand}.${note ? ` ${note}` : ""}`;
+      : input.decision === "question"
+        ? `${name} asked a question about ${offer.brand}.${note ? ` ${note}` : ""}`
+        : `${name} suggested a counter on ${offer.brand}.${note ? ` ${note}` : ""}`;
   await notifyStaff(db, { kind: "offer_review", creatorId: input.creatorId, message });
   return { ok: true, decision: input.decision };
 }

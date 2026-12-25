@@ -326,6 +326,34 @@ export async function counterSharedOffer(
   return { ok: true, note };
 }
 
+/** Offers page. A question stays on the offer until she accepts or passes. Nothing is emailed. */
+export async function questionSharedOffer(
+  db: PortalDb,
+  input: { dealId: string; creatorId: string; creatorName: string; note?: string | null },
+): Promise<Result<{ note: string }>> {
+  const note = clean(input.note)?.slice(0, 500) ?? "";
+  if (!note) return { ok: false, status: 400, error: "Write your question." };
+  const rows = await db.select().from(deals).where(eq(deals.id, input.dealId));
+  const deal = rows[0];
+  if (!deal) return { ok: false, status: 404, error: "Deal not found." };
+  if (deal.creatorId !== input.creatorId) {
+    return { ok: false, status: 403, error: "You can only respond to your own offers." };
+  }
+  const prior = await savedChoice(db, deal.id);
+  if (prior) return { ok: false, status: 409, error: "You already answered this offer." };
+  const released = await releasedScreening(db, deal.id);
+  if (!deal.visibleToCreator || deal.workflowStage !== "offer_shared" || !released) {
+    return { ok: false, status: 403, error: "This offer is not on your list yet." };
+  }
+  await db.update(deals).set({ nextStep: note, updatedAt: nowIso() }).where(eq(deals.id, deal.id));
+  await notifyStaff(db, {
+    kind: "creator_interest",
+    creatorId: deal.creatorId,
+    message: `${input.creatorName} asked a question about ${deal.brand}. ${note}`,
+  });
+  return { ok: true, note };
+}
+
 /** Pre-acceptance deals Kamron has released. Accepted work stays on Brand deals. */
 export async function listSharedOffers(db: PortalDb, viewer: Viewer) {
   if (viewer.role !== "creator" || !viewer.creatorId) return [];

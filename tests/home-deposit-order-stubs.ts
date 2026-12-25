@@ -37,6 +37,7 @@ export const homeDepositStubs: Record<string, string> = {
   "@/components/platform-invite-card": fn("PlatformInviteCard", "null"),
   "@/components/portal-frame": fn("PortalFrame", "null"),
   "@/components/creator-todos": fn("CreatorTodos", "null"),
+  "@/components/creator-self-serve-dashboard": fn("CreatorSelfServeDashboard", "null"),
   "@/components/seasonal-greeting": fn("SeasonalGreeting", "null"),
   "@/lib/authz": fn("dealPowers", "{}"),
   "@/lib/format": fn("longDate", '"November 1, 2026"'),
@@ -54,6 +55,8 @@ export async function loadPortal(){ return globalThis.__homeDepositPortal; }
     fn("creatorBrandDealNeedsAction", "false"),
     fn("creatorHomeCards", "[]"),
     fn("creatorNeedsYou", "[]"),
+    fn("creatorActiveDeals", "[]"),
+    fn("creatorUploadQueue", "[]"),
     "export function firstName(name){ return String(name ?? \"\").split(\" \")[0]; }",
   ]),
   "@/lib/managers": moduleFrom([
