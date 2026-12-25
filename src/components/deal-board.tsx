@@ -48,6 +48,7 @@ export function DealBoard({
   canSign = false,
   stageError = false,
   interestError = false,
+  dealSlotReason = null,
   releaseError = null,
   reviewError = null,
   contractError = null,
@@ -73,6 +74,7 @@ export function DealBoard({
   canSign?: boolean;
   stageError?: boolean;
   interestError?: boolean;
+  dealSlotReason?: string | null;
   releaseError?: string | null;
   reviewError?: string | null;
   contractError?: string | null;
@@ -113,6 +115,7 @@ export function DealBoard({
             creatorQuery={creatorQuery}
             stageError={stageError}
             interestError={interestError}
+            dealSlotReason={dealSlotReason}
             releaseError={releaseError}
             reviewError={reviewError}
             contractError={contractError}
@@ -145,6 +148,7 @@ function DealDetailView({
   creatorQuery,
   stageError,
   interestError,
+  dealSlotReason,
   releaseError,
   reviewError,
   contractError,
@@ -168,6 +172,7 @@ function DealDetailView({
   creatorQuery: string;
   stageError: boolean;
   interestError: boolean;
+  dealSlotReason: string | null;
   releaseError: string | null;
   reviewError: string | null;
   contractError: string | null;
@@ -255,7 +260,8 @@ function DealDetailView({
         </form>
       ) : null}
       {deal.rateConfirmedAt && !canChangeStage ? <p className="stage-note">You confirmed the agreed rate.</p> : null}
-      {deal.canRespondToOffer ? (
+      {dealSlotReason ? <p className="callout" role="status">{dealSlotReason}</p> : null}
+      {deal.canRespondToOffer && !dealSlotReason ? (
         <form action={creatorInterestAction} className="stage-form">
           <input type="hidden" name="dealId" value={deal.id} />
           <label>
@@ -812,6 +818,7 @@ function ContractSection({
                 {` · ${contract.filename} · ${contractStatusLabel(contract.status)} · ${contract.signingLabel}`}
                 {contract.countersign ? " · Momma Mari will countersign" : ""}
                 {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Drive file</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Portal file</a></> : null}
               </div>
               <div className="private-note">
                 <div className="sec-title">{isOwner ? "Only Kamron sees this" : "Checklist"}</div>
@@ -893,7 +900,8 @@ function ContractSection({
             return (
               <li key={contract.id}>
                 v{contract.version} · {contract.filename} · {contract.signingLabel}
-                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open contract</a></> : null}
+                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open in Drive</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Open contract</a></> : null}
                 {contract.countersign ? <div className="note">Momma Mari will countersign.</div> : null}
                 {signWindow && requested && signable && canSign ? (
                   <div><Link href={`/deals/${deal.id}/sign?contract=${contract.id}`}>Sign this contract</Link></div>

@@ -185,6 +185,8 @@ export type ContractView = {
   uploadedBy: string;
   createdAt: string;
   approvalId: string | null;
+  /** True when the PDF or DOCX bytes are stored on the portal, not only in Drive. */
+  portalFile: boolean;
   /** Null for creators. Checklist notes never leave the admin view. */
   checks: ContractCheckView[] | null;
 };
