@@ -330,6 +330,7 @@ async function signaturesForViewer(db: PortalDb, viewer: Viewer, dealId: string)
     guardian: row.guardian,
     ip: audit ? row.ip : null,
     userAgent: audit ? row.userAgent : null,
+    signatureKind: row.signatureKind,
   }));
 }
 

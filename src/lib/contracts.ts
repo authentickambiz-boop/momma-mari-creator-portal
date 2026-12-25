@@ -595,6 +595,8 @@ async function markContractApproved(
       status: "requested",
       guardian: false,
       createdAt: nowIso(),
+      creatorId: input.deal.creatorId,
+      contractFilename: input.contract.filename,
     });
   }
   return { ok: true, workflowStage: moved.workflowStage, signable, changed: moved.changed };

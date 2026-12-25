@@ -166,6 +166,9 @@ async function SignBody({
           <a href={withBasePath(`/api/deals/${dealId}/signatures/${row.id}/file`)}>{row.signedFilename}</a>
           {row.status === "pending_countersign" ? " · Waiting for Momma Mari to countersign" : ""}
           {row.signerName ? ` · Signed by ${row.signerName}` : ""}
+          {row.signedAt ? ` · ${row.signedAt} UTC` : ""}
+          {" · "}
+          <a href={withBasePath(`/api/deals/${dealId}/signatures/${row.id}/certificate`)} target="_blank" rel="noopener noreferrer">E-signature certificate</a>
         </p>
       ))}
       <p className="note">{ATTORNEY_NOTE}</p>
