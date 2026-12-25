@@ -42,3 +42,15 @@ export async function getCommunityBucket(): Promise<R2Bucket | null> {
     return null;
   }
 }
+
+export async function getDraftMediaBucket(): Promise<R2Bucket | null> {
+  try {
+    const onWorkers = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+    if (!onWorkers) return null;
+    const { getCloudflareContext } = await import("@opennextjs/cloudflare");
+    const context = await getCloudflareContext({ async: true });
+    return (context.env.DRAFT_MEDIA as R2Bucket | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}

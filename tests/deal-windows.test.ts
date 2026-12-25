@@ -200,7 +200,7 @@ describe("expired deal review", { concurrency: 1 }, () => {
     assert.equal(owner.ok, true);
     if (owner.ok) assert.equal(owner.reviews.some((offer) => offer.id === "review-persona"), false);
 
-    const migration = source("drizzle/0071_deal_windows.sql");
+    const migration = source("drizzle/0073_deal_windows.sql");
     assert.equal(migration.toLowerCase().includes("delete "), false);
     assert.match(source("src/app/api/bot/deals/route.ts"), /loggedRouteError/);
     assert.match(source("src/app/api/bot/offer-reviews/route.ts"), /loggedRouteError/);

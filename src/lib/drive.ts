@@ -4,6 +4,98 @@ import type { PortalDb } from "@/db";
 type TokenCache = { token: string; expiresAt: number };
 let tokenCache: TokenCache | null = null;
 
+export type DriveFailureCode = "token" | "quota" | "timeout" | "permission" | "folder" | "drive";
+
+/** Google's reason code and HTTP status, without the access token. */
+export class DriveRequestError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "DriveRequestError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function clearDriveTokenCache() {
+  tokenCache = null;
+}
+
+type DriveErrorBody = {
+  error?: string | {
+    message?: string;
+    status?: string;
+    errors?: Array<{ reason?: string }>;
+  };
+};
+
+export function driveRequestError(json: unknown, status: number, fallback: string) {
+  const body = json && typeof json === "object" ? json as DriveErrorBody : {};
+  const error = body.error;
+  if (typeof error === "string") {
+    return new DriveRequestError(error || fallback, error || String(status || "drive"), status);
+  }
+  const reason = error?.errors?.find((item) => item.reason)?.reason || error?.status || "";
+  const message = error?.message || fallback;
+  return new DriveRequestError(message, reason || String(status || "drive"), status);
+}
+
+export function classifyDriveError(error: unknown): {
+  code: DriveFailureCode;
+  google: string;
+  status: number | null;
+  message: string;
+} {
+  const message = error instanceof Error ? error.message : "Drive did not store the contract.";
+  const status = error instanceof DriveRequestError ? error.status : null;
+  const google = error instanceof DriveRequestError ? error.code : "";
+  const blob = `${google} ${message} ${error instanceof Error ? error.name : ""}`.toLowerCase();
+  if (google === "no_folder" || blob.includes("no drive folder")) {
+    return { code: "folder", google, status, message };
+  }
+  if (
+    status === 401
+    || google === "config"
+    || /invalid_grant|invalid_client|unauthorized_client|invalid_rapt|service account|private_key/.test(blob)
+  ) {
+    return { code: "token", google, status, message };
+  }
+  if (
+    status === 429
+    || /storagequotaexceeded|quotaexceeded|ratelimitexceeded|userratelimitexceeded|dailylimitexceeded/.test(blob)
+  ) {
+    return { code: "quota", google, status, message };
+  }
+  if (
+    status === 408
+    || status === 500
+    || status === 502
+    || status === 503
+    || status === 504
+    || /timeout|timed out|etimedout|econnreset|aborterror|fetch failed|backenderror/.test(blob)
+  ) {
+    return { code: "timeout", google, status, message };
+  }
+  if (status === 403 || /forbidden|insufficientpermissions|insufficientfilepermissions|notfound|filenotfound/.test(blob)) {
+    return { code: "permission", google, status, message };
+  }
+  return { code: "drive", google, status, message };
+}
+
+export function driveFailureIsTransient(code: DriveFailureCode) {
+  return code === "timeout";
+}
+
+async function readJson(response: Response) {
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
 export function driveConfigured() {
   if (process.env.GOOGLE_DRIVE_REFRESH_TOKEN && process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
     return true;
@@ -71,7 +163,7 @@ async function fetchAccessToken() {
       private_key?: string;
     };
     if (!parsed.client_email || !parsed.private_key) {
-      throw new Error("GOOGLE_SERVICE_ACCOUNT_JSON needs client_email and private_key.");
+      throw new DriveRequestError("GOOGLE_SERVICE_ACCOUNT_JSON needs client_email and private_key.", "config", 0);
     }
     const assertion = await signServiceAccount(parsed.client_email, parsed.private_key);
     body = new URLSearchParams({
@@ -84,12 +176,16 @@ async function fetchAccessToken() {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
-  const json = (await response.json()) as { access_token?: string; expires_in?: number; error?: string };
-  if (!response.ok || !json.access_token) {
-    throw new Error(json.error || "Google refused the Drive credential.");
+  const json = (await readJson(response)) as { access_token?: string; expires_in?: number; error?: string } | null;
+  const accessToken = json?.access_token;
+  if (!response.ok || !accessToken) {
+    if (json && typeof json.error === "string") {
+      throw new DriveRequestError(json.error, json.error, response.status);
+    }
+    throw driveRequestError(json, response.status, "Google refused the Drive credential.");
   }
-  tokenCache = { token: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
-  return json.access_token;
+  tokenCache = { token: accessToken, expiresAt: Date.now() + (json?.expires_in ?? 3600) * 1000 };
+  return accessToken;
 }
 
 async function driveFetch(url: string, init: RequestInit = {}) {
@@ -107,9 +203,10 @@ export async function ensureDealFolder(input: { parentId: string; name: string; 
   const listed = await driveFetch(
     `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
   );
-  const listJson = (await listed.json()) as { files?: { id: string }[]; error?: { message: string } };
-  if (!listed.ok) throw new Error(listJson.error?.message || "Could not look up the Drive folder.");
-  if (listJson.files?.[0]?.id) return listJson.files[0].id;
+  const listJson = await readJson(listed) as { files?: { id: string }[] } | null;
+  if (!listed.ok) throw driveRequestError(listJson, listed.status, "Could not look up the Drive folder.");
+  const listedId = listJson?.files?.[0]?.id;
+  if (listedId) return listedId;
   const created = await driveFetch("https://www.googleapis.com/drive/v3/files?supportsAllDrives=true", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -119,9 +216,10 @@ export async function ensureDealFolder(input: { parentId: string; name: string; 
       parents: [input.parentId],
     }),
   });
-  const createdJson = (await created.json()) as { id?: string; error?: { message: string } };
-  if (!created.ok || !createdJson.id) throw new Error(createdJson.error?.message || "Could not create the Drive folder.");
-  return createdJson.id;
+  const createdJson = await readJson(created) as { id?: string } | null;
+  const createdId = createdJson?.id;
+  if (!created.ok || !createdId) throw driveRequestError(createdJson, created.status, "Could not create the Drive folder.");
+  return createdId;
 }
 
 export async function openResumableSession(input: {
@@ -144,7 +242,14 @@ export async function openResumableSession(input: {
   );
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(text.slice(0, 300) || "Drive did not start the upload.");
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    if (parsed) throw driveRequestError(parsed, response.status, text.slice(0, 300) || "Drive did not start the upload.");
+    throw new DriveRequestError(text.slice(0, 300) || "Drive did not start the upload.", String(response.status || "drive"), response.status);
   }
   const location = response.headers.get("location");
   if (!location) throw new Error("Drive did not return an upload session.");
@@ -176,7 +281,47 @@ export async function forwardChunk(input: {
     };
   }
   const text = await response.text();
-  throw new Error(text.slice(0, 300) || `Drive rejected the chunk (${response.status}).`);
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  if (parsed) throw driveRequestError(parsed, response.status, text.slice(0, 300) || `Drive rejected the chunk (${response.status}).`);
+  throw new DriveRequestError(text.slice(0, 300) || `Drive rejected the chunk (${response.status}).`, String(response.status || "drive"), response.status);
+}
+
+export function driveFileReady(fileId: string | null | undefined) {
+  return Boolean(fileId && fileId !== "demo-not-uploaded");
+}
+
+/** Stream a stored Drive file. Forwards Range so Safari can play with 206. */
+export async function openDriveMedia(fileId: string, rangeHeader: string | null) {
+  const headers = new Headers();
+  if (rangeHeader) headers.set("Range", rangeHeader);
+  const response = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
+    { headers },
+  );
+  if (response.status === 416) {
+    return { ok: false as const, status: 416 as const, size: null, body: null, contentRange: response.headers.get("content-range") };
+  }
+  if (!response.ok && response.status !== 206) {
+    const text = await response.text();
+    throw new Error(text.slice(0, 300) || `Drive did not return the video (${response.status}).`);
+  }
+  const contentRange = response.headers.get("content-range");
+  const lengthHeader = response.headers.get("content-length");
+  const sizeFromRange = contentRange?.match(/\/(\d+)\s*$/)?.[1];
+  const size = sizeFromRange ? Number(sizeFromRange) : lengthHeader ? Number(lengthHeader) : null;
+  return {
+    ok: true as const,
+    status: (response.status === 206 ? 206 : 200) as 200 | 206,
+    size: Number.isFinite(size) ? size : null,
+    body: response.body,
+    contentRange,
+    contentType: response.headers.get("content-type"),
+  };
 }
 
 export async function prepareDriveFolder(
@@ -185,7 +330,11 @@ export async function prepareDriveFolder(
 ) {
   const parentId = deal.creatorFolderId || process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID || "";
   if (!parentId) {
-    throw new Error("This creator has no Drive folder yet. Set creators.drive_folder_id or GOOGLE_DRIVE_ROOT_FOLDER_ID.");
+    throw new DriveRequestError(
+      "This creator has no Drive folder yet. Set creators.drive_folder_id or GOOGLE_DRIVE_ROOT_FOLDER_ID.",
+      "no_folder",
+      0,
+    );
   }
   const folderId = await ensureDealFolder({ parentId, name: deal.brand, existingId: deal.driveFolderId });
   if (folderId !== deal.driveFolderId) await setDealFolder(db, deal.id, folderId);
@@ -234,9 +383,10 @@ export async function uploadDriveFile(input: {
       body,
     },
   );
-  const json = (await response.json()) as { id?: string; error?: { message: string } };
-  if (!response.ok || !json.id) {
-    throw new Error(json.error?.message || "Drive did not store the contract.");
+  const json = await readJson(response) as { id?: string } | null;
+  const fileId = json?.id;
+  if (!response.ok || !fileId) {
+    throw driveRequestError(json, response.status, "Drive did not store the contract.");
   }
-  return { fileId: json.id, fileUrl: `https://drive.google.com/file/d/${json.id}/view` };
+  return { fileId, fileUrl: `https://drive.google.com/file/d/${fileId}/view` };
 }

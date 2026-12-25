@@ -120,6 +120,16 @@ curl -sS \
 
 Each draft includes `id`, `dealId`, `brand`, `creatorEmail`, `gmailThreadId`, `version`, `filename`, `driveFileId`, `driveFileUrl`, `status`, and `uploadedAt`.
 
+### Look up a portal error by reference
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $BOT_API_TOKEN" \
+  "http://localhost:43123/api/bot/errors?ref=5bc608bb"
+```
+
+The response is `{ "errors": [{ "ref", "route", "label", "message", "createdAt" }] }`. Omit `ref` to list the newest 50.
+
 ### Post a revision on a deal
 
 `source` is `brand`, `us`, or `bot`. `draftStatus` is optional and must be one of `uploading`, `new`, `email_awaiting_ok`, `sent`, `approved`, `revisions`. When both `draftId` and `draftStatus` are sent, that draft's status is updated.
@@ -521,7 +531,11 @@ The signed-in creator (or Kamron) calls these. The browser does not send the who
 1. `POST /api/deals/:dealId/uploads` with JSON `{ "filename", "mimeType", "sizeBytes" }`. Response: `{ "draftId", "mode": "drive" | "demo" }`.
 2. `PUT /api/deals/:dealId/uploads/:draftId` with header `Content-Range: bytes START-END/TOTAL` and the chunk as the body. Chunks are 8 MB (`UPLOAD_CHUNK_BYTES`), a multiple of 256 KB, except the last chunk. They must arrive in order.
 
-Google's resumable URL is not called from the browser, because Drive does not allow that cross-origin. The portal forwards each chunk and does not keep the bytes.
+Google's resumable URL is not called from the browser, because Drive does not allow that cross-origin. The portal forwards each chunk. Locally, preview bytes are kept under `data/draft-media`. On Cloudflare Workers the portal writes those bytes to the `DRAFT_MEDIA` R2 bucket when that binding exists, and otherwise streams the finished file from Google Drive with Range 206. A missing local disk does not fail the chunk.
+
+If `POST /api/deals/:dealId/uploads` or `PUT /api/deals/:dealId/uploads/:draftId` fails, the JSON `error` names the cause (Drive authorization, Drive folder, storage, or database) and a reference id. The same reference is stored for `GET /api/bot/errors?ref=`.
+
+When a draft finishes (`status` becomes `new` and the Drive ids are saved), the portal can POST `draft.uploaded` to `PORTAL_UPLOAD_WEBHOOK_URL`. Set `PORTAL_UPLOAD_WEBHOOK_SECRET` to send `Authorization: Bearer <secret>`. Leave the URL unset to skip. A timeout, network error, or non-2xx reply is logged and the creator still gets the successful upload response. `POST /api/bot/upload-webhook` with the bot token sends a test event to the same URL.
 
 ## Google sign-in
 
@@ -644,10 +658,12 @@ Do this in Webflow. Nothing in this repo publishes the site.
    | `TOKEN_ENCRYPTION_KEY` | 64 hex characters | yes |
    | `GOOGLE_DRIVE_REFRESH_TOKEN` or `GOOGLE_SERVICE_ACCOUNT_JSON` | one of the Drive options | yes |
    | `GOOGLE_DRIVE_ROOT_FOLDER_ID` | optional fallback folder | no |
+   | `PORTAL_UPLOAD_WEBHOOK_URL` | optional HTTPS URL for `draft.uploaded` | no |
+   | `PORTAL_UPLOAD_WEBHOOK_SECRET` | optional Bearer secret for that webhook | yes |
 
    Do not set `AUTH_DEV_LOGIN` on Webflow Cloud. Practice buttons must not exist on the public site.
 
-7. Storage: `wrangler.json` declares D1 binding `DB` (`database_name` `portal`, `migrations_dir` `drizzle`) and KV binding `SESSIONS`. Webflow provisions them and replaces the placeholder ids. If a binding is missing a required field, Webflow skips it silently and the app builds with no database, so leave those fields in place. It also declares an R2 binding `COMMUNITY_PHOTOS` (`bucket_name` `community-photos`). Text chat works without that bucket. Photos stay off until the binding is really attached. In Webflow Cloud, open the app → **Bindings** (or Storage), confirm `DB` and `SESSIONS` are listed, create an R2 bucket named `community-photos` if it is missing, and add a binding whose name is exactly `COMMUNITY_PHOTOS`. Then redeploy. No extra environment variable is required for chat or Add to Home Screen. `NEXT_PUBLIC_BASE_PATH` must stay `/portal`.
+7. Storage: `wrangler.json` declares D1 binding `DB` (`database_name` `portal`, `migrations_dir` `drizzle`) and KV binding `SESSIONS`. Webflow provisions them and replaces the placeholder ids. If a binding is missing a required field, Webflow skips it silently and the app builds with no database, so leave those fields in place. It also declares R2 bindings `COMMUNITY_PHOTOS` (`bucket_name` `community-photos`) and `DRAFT_MEDIA` (`bucket_name` `draft-media`). Text chat works without the photos bucket. Photos stay off until the binding is really attached. Draft preview on Workers uses `DRAFT_MEDIA` when it is attached, and otherwise streams the finished video from Google Drive. In Webflow Cloud, open the app → **Bindings** (or Storage), confirm `DB` and `SESSIONS` are listed, create R2 buckets named `community-photos` and `draft-media` if they are missing, and add bindings whose names are exactly `COMMUNITY_PHOTOS` and `DRAFT_MEDIA`. Then redeploy. No extra environment variable is required for chat or Add to Home Screen. `NEXT_PUBLIC_BASE_PATH` must stay `/portal`.
 8. Deploy. Webflow runs `opennextjs-cloudflare build` and applies every `drizzle/*.sql` file that is not yet in `d1_migrations`. That includes the MariClare seed. The seed is labeled `is_seed` / `is_example` in the database and on the page.
 9. Publish the Webflow site. The first publish is what makes `mommamari.com/portal` stop 404ing. A Cloud deploy alone does not update the site's routing.
 10. Sign in as Kamron, confirm MariClare's six deals, and confirm Grail is visible only to the admin. Then sign in as MariClare and confirm Grail is absent.

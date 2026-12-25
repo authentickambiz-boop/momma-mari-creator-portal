@@ -116,6 +116,9 @@ export type DraftView = {
   status: string;
   gmailThreadId: string | null;
   uploadedAt: string | null;
+  mediaStored: boolean;
+  uploadError: string | null;
+  previewUrl: string | null;
   isSeed: boolean;
   review: { decision: string; note: string | null; actorEmail: string; createdAt: string } | null;
   safety: { kind: "school" | "house" | "location" | "name"; held: boolean }[];
@@ -187,6 +190,8 @@ export type ContractView = {
   uploadedBy: string;
   createdAt: string;
   approvalId: string | null;
+  /** True when the PDF or DOCX bytes are stored on the portal, not only in Drive. */
+  portalFile: boolean;
   /** Null for creators. Checklist notes never leave the admin view. */
   checks: ContractCheckView[] | null;
 };

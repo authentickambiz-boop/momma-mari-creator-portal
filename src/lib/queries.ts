@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import {
   analyticsDaily,
   analyticsPosts,
   creators,
   contractChecks,
+  contractFiles,
   contractSignatures,
   contracts,
   dealStageEvents,
@@ -12,6 +13,7 @@ import {
   deals,
   drafts,
   inboxItems,
+  portalErrors,
   livePosts,
   payments,
   revisions,
@@ -165,6 +167,11 @@ function toDraft(row: typeof drafts.$inferSelect): DraftView {
     status: row.status,
     gmailThreadId: row.gmailThreadId,
     uploadedAt: row.uploadedAt,
+    mediaStored: row.mediaStored,
+    uploadError: row.uploadError,
+    previewUrl: row.mediaStored && row.status !== "uploading"
+      ? `/api/deals/${row.dealId}/drafts/${row.id}/media`
+      : null,
     isSeed: row.isSeed,
     review: null,
     safety: [],
@@ -341,9 +348,12 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
   const visible = viewer.role === "creator" ? contractRows.filter((row) => row.status === "approved") : contractRows;
   if (visible.length === 0) return [];
   const checklist = seesChecklist(viewer);
+  const ids = visible.map((row) => row.id);
   const checkRows = checklist
-    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, visible.map((row) => row.id)))
+    ? await db.select().from(contractChecks).where(inArray(contractChecks.contractId, ids))
     : [];
+  const fileRows = await db.select({ contractId: contractFiles.contractId }).from(contractFiles).where(inArray(contractFiles.contractId, ids));
+  const stored = new Set(fileRows.map((row) => row.contractId));
   return visible.map((row) => ({
     id: row.id,
     version: row.version,
@@ -359,6 +369,7 @@ async function contractsForViewer(db: PortalDb, viewer: Viewer, dealId: string) 
     uploadedBy: row.uploadedBy,
     createdAt: row.createdAt,
     approvalId: checklist ? row.approvalId : null,
+    portalFile: stored.has(row.id),
     checks: checklist
       ? CONTRACT_CHECKS.map((item) => {
           const saved = checkRows.find((check) => check.contractId === row.id && check.item === item.id);
@@ -577,15 +588,30 @@ export function summarizeAnalytics(daily: DailyMetric[], posts: PostMetric[]) {
   };
 }
 
-export async function listDraftsSince(db: PortalDb, since: string | null, includeSeed: boolean) {
-  const filters = [ne(drafts.status, "uploading")];
-  if (since) filters.push(gt(drafts.uploadedAt, since));
+export async function listDraftsSince(
+  db: PortalDb,
+  since: string | null,
+  includeSeed: boolean,
+  includeUploading = false,
+) {
+  const filters = [];
+  if (!includeUploading) filters.push(ne(drafts.status, "uploading"));
+  if (since && includeUploading) {
+    const recent = or(
+      gt(drafts.uploadedAt, since),
+      and(eq(drafts.status, "uploading"), gt(drafts.createdAt, since)),
+    );
+    if (recent) filters.push(recent);
+  } else if (since) {
+    filters.push(gt(drafts.uploadedAt, since));
+  }
   if (!includeSeed) filters.push(eq(drafts.isSeed, false));
-  const rows = await db
-    .select()
-    .from(drafts)
-    .where(and(...filters))
-    .orderBy(desc(drafts.uploadedAt));
+  const order = includeUploading
+    ? desc(sql`coalesce(${drafts.uploadedAt}, ${drafts.createdAt})`)
+    : desc(drafts.uploadedAt);
+  const rows = filters.length
+    ? await db.select().from(drafts).where(and(...filters)).orderBy(order)
+    : await db.select().from(drafts).orderBy(order);
   const dealRows = rows.length
     ? await db.select().from(deals).where(inArray(deals.id, rows.map((row) => row.dealId)))
     : [];
@@ -610,6 +636,9 @@ export async function listDraftsSince(db: PortalDb, since: string | null, includ
       driveFileUrl: row.driveFileUrl,
       status: row.status,
       uploadedAt: row.uploadedAt,
+      createdAt: row.createdAt,
+      bytesReceived: row.bytesReceived,
+      uploadError: row.uploadError,
       isSeed: row.isSeed,
     };
   });
@@ -656,6 +685,8 @@ export async function insertDraft(
     status: input.status,
     gmailThreadId: input.gmailThreadId,
     uploadedAt: null,
+    mediaStored: false,
+    uploadError: null,
     isSeed: false,
     createdAt: timestamp,
   });
@@ -664,14 +695,70 @@ export async function insertDraft(
 export async function markDraftProgress(
   db: PortalDb,
   draftId: string,
-  input: { bytesReceived: number; status?: string; driveFileId?: string | null; driveFileUrl?: string | null },
+  input: {
+    bytesReceived: number;
+    status?: string;
+    driveFileId?: string | null;
+    driveFileUrl?: string | null;
+    mediaStored?: boolean;
+  },
 ) {
-  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived };
+  let uploadedAt: string | null = null;
+  const patch: Partial<typeof drafts.$inferInsert> = { bytesReceived: input.bytesReceived, uploadError: null };
   if (input.status) {
     patch.status = input.status;
-    if (input.status !== "uploading") patch.uploadedAt = nowIso();
+    if (input.status !== "uploading") {
+      uploadedAt = nowIso();
+      patch.uploadedAt = uploadedAt;
+    }
   }
   if (input.driveFileId !== undefined) patch.driveFileId = input.driveFileId;
   if (input.driveFileUrl !== undefined) patch.driveFileUrl = input.driveFileUrl;
+  if (input.mediaStored !== undefined) patch.mediaStored = input.mediaStored;
   await db.update(drafts).set(patch).where(eq(drafts.id, draftId));
+  return { uploadedAt };
+}
+
+/** Remember why a draft is still "uploading" so a refresh and the bot can show it. */
+export async function noteDraftUploadError(db: PortalDb, draftId: string, message: string) {
+  const uploadError = message.replace(/\s+/g, " ").trim().slice(0, 400);
+  await db.update(drafts).set({ uploadError }).where(eq(drafts.id, draftId));
+}
+
+export async function setDraftDriveSession(
+  db: PortalDb,
+  draftId: string,
+  input: { uploadSessionUrl: string; driveFolderId: string | null },
+) {
+  await db
+    .update(drafts)
+    .set({ uploadSessionUrl: input.uploadSessionUrl, driveFolderId: input.driveFolderId })
+    .where(eq(drafts.id, draftId));
+}
+
+export async function insertPortalError(
+  db: PortalDb,
+  input: { ref: string; route: string; label: string; message: string; createdAt: string },
+) {
+  await db.insert(portalErrors).values({
+    id: crypto.randomUUID(),
+    ref: input.ref,
+    route: input.route,
+    label: input.label,
+    message: input.message,
+    createdAt: input.createdAt,
+  });
+}
+
+export async function listPortalErrors(db: PortalDb, ref?: string | null) {
+  const rows = ref
+    ? await db.select().from(portalErrors).where(eq(portalErrors.ref, ref)).orderBy(desc(portalErrors.createdAt))
+    : await db.select().from(portalErrors).orderBy(desc(portalErrors.createdAt));
+  return rows.slice(0, 50).map((row) => ({
+    ref: row.ref,
+    route: row.route,
+    label: row.label,
+    message: row.message,
+    createdAt: row.createdAt,
+  }));
 }

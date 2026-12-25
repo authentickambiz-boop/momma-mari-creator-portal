@@ -144,6 +144,8 @@ export const drafts = sqliteTable("drafts", {
   status: text("status").notNull(),
   gmailThreadId: text("gmail_thread_id"),
   uploadedAt: text("uploaded_at"),
+  mediaStored: integer("media_stored", { mode: "boolean" }).notNull().default(false),
+  uploadError: text("upload_error"),
   isSeed: integer("is_seed", { mode: "boolean" }).notNull(),
   createdAt: text("created_at").notNull(),
 });
@@ -1847,4 +1849,13 @@ export const welcomeChecklists = sqliteTable("welcome_checklists", {
   guideSeenAt: text("guide_seen_at"),
   dismissedAt: text("dismissed_at"),
   updatedAt: text("updated_at").notNull(),
+});
+
+export const portalErrors = sqliteTable("portal_errors", {
+  id: text("id").primaryKey(),
+  ref: text("ref").notNull(),
+  route: text("route").notNull(),
+  label: text("label").notNull(),
+  message: text("message").notNull(),
+  createdAt: text("created_at").notNull(),
 });

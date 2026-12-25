@@ -48,6 +48,11 @@ function appendCard(deal: LiveDeal) {
   stamp.dataset.liveUpdated = "";
   stamp.textContent = deal.updatedLabel;
   link.append(top, stage, stamp);
+  const bucket = list.querySelector('[data-deal-group="progress"] .deal-section-cards');
+  if (bucket) {
+    bucket.prepend(link);
+    return;
+  }
   const note = list.querySelector(":scope > p.note");
   list.insertBefore(link, note);
 }
