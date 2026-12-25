@@ -24,6 +24,7 @@ import { recordDraftSafety } from "./safety";
 import type { Viewer } from "./types";
 import { canSeeDeal } from "./authz";
 import { allowedVideoType, assertCanUpload, chunkSizeBytes, maxUploadBytes, parseContentRange, safeFilename, validateChunk } from "./uploads";
+import { notifyDraftUploaded } from "./upload-webhook";
 import { onDraftSubmitted } from "./video-review";
 
 export type DraftChunkResult = { status: number; body: Record<string, unknown> };
@@ -267,6 +268,11 @@ export async function receiveDraftChunk(
 
   const received = range.end + 1;
   if (driveSession && draft.uploadSessionUrl) {
+    let finished: {
+      uploadedAt: string | null;
+      driveFileId: string | null;
+      driveFileUrl: string | null;
+    } | null = null;
     try {
       const result = await forwardChunk({
         sessionUrl: draft.uploadSessionUrl,
@@ -287,13 +293,10 @@ export async function receiveDraftChunk(
         mediaStored: true,
       });
       await onDraftSubmitted(db, deal.id, { email: viewer.email });
-      return {
-        status: 200,
-        body: await completeBody(db, draft, deal.id, saved.uploadedAt, "drive", {
-          bytesReceived: received,
-          driveFileId: result.fileId,
-          driveFileUrl: result.fileUrl,
-        }),
+      finished = {
+        uploadedAt: saved.uploadedAt,
+        driveFileId: result.fileId,
+        driveFileUrl: result.fileUrl,
       };
     } catch (error) {
       const recorded = await recordPortalError(db, {
@@ -305,6 +308,29 @@ export async function receiveDraftChunk(
       await rememberUploadError(db, draft.id, message);
       return { status: 502, body: { error: message, cause: recorded.cause, ref: recorded.ref } };
     }
+    if (!finished) {
+      return { status: 500, body: { error: "The upload didn't finish." } };
+    }
+    const body = await completeBody(db, draft, deal.id, finished.uploadedAt, "drive", {
+      bytesReceived: received,
+      driveFileId: finished.driveFileId,
+      driveFileUrl: finished.driveFileUrl,
+    });
+    await notifyDraftUploaded(db, {
+      draftId: draft.id,
+      dealId: deal.id,
+      brand: deal.brand,
+      creatorId: deal.creatorId,
+      version: draft.version,
+      filename: draft.filename,
+      mimeType: draft.mimeType,
+      sizeBytes: draft.sizeBytes,
+      driveFileId: finished.driveFileId,
+      driveFileUrl: finished.driveFileUrl,
+      uploadedAt: finished.uploadedAt,
+      fallbackEmail: viewer.email,
+    });
+    return { status: 200, body };
   }
 
   const saved = await markDraftProgress(db, draft.id, {
@@ -318,11 +344,23 @@ export async function receiveDraftChunk(
     return { status: 200, body: { status: "incomplete", mode: "demo", bytesReceived: received, driveFileId: null } };
   }
   await onDraftSubmitted(db, deal.id, { email: viewer.email });
-  return {
-    status: 200,
-    body: await completeBody(db, draft, deal.id, saved.uploadedAt, "demo", {
-      bytesReceived: received,
-      driveFileId: "demo-not-uploaded",
-    }),
-  };
+  const body = await completeBody(db, draft, deal.id, saved.uploadedAt, "demo", {
+    bytesReceived: received,
+    driveFileId: "demo-not-uploaded",
+  });
+  await notifyDraftUploaded(db, {
+    draftId: draft.id,
+    dealId: deal.id,
+    brand: deal.brand,
+    creatorId: deal.creatorId,
+    version: draft.version,
+    filename: draft.filename,
+    mimeType: draft.mimeType,
+    sizeBytes: draft.sizeBytes,
+    driveFileId: "demo-not-uploaded",
+    driveFileUrl: null,
+    uploadedAt: saved.uploadedAt,
+    fallbackEmail: viewer.email,
+  });
+  return { status: 200, body };
 }
