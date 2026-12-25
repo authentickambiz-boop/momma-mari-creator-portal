@@ -10,6 +10,16 @@ const CONTRACT_MATCHES = [
   { code: "upload", error: "Upload the completed signed PDF." },
   { code: "signed", error: "This version is already signed." },
   { code: "ready", error: "This deal isn't ready to sign. Nothing was changed." },
+  { code: "drive_token", error: "Google Drive refused the login (the token is expired, revoked, or not set up), so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Reconnect Drive, then upload the contract again." },
+  { code: "drive_quota", error: "Google Drive is out of space or hit a limit, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Free space in Drive, then upload the contract again." },
+  { code: "drive_timeout", error: "Google Drive timed out, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Wait a moment, then upload the contract again." },
+  { code: "drive_permission", error: "Google Drive refused access to the Contracts folder, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Check that the Drive account can write to that folder, then upload the contract again." },
+  { code: "drive_folder", error: "This creator has no Drive folder yet, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Set the creator's Drive folder, then upload the contract again." },
+  { code: "drive", error: "Google Drive did not store this file, so the contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Check the Drive connection, then upload the contract again." },
+  { code: "save", error: "The upload failed before the contract could be saved. Nothing was stored. Try the upload again." },
+  { code: "stage", error: "The contract file is saved, but the deal stage did not move. Refresh this page before you upload it again." },
+  { code: "forbidden", error: "You can't upload a contract." },
+  { code: "missing", error: "Deal not found." },
 ] as const;
 
 const CONTRACT_NOTES = {
@@ -23,7 +33,44 @@ const CONTRACT_NOTES = {
   upload: "Upload the completed signed PDF.",
   signed: "This version is already signed.",
   ready: "This deal isn't ready to sign. Nothing was changed.",
+  drive_token: "Google Drive refused the login (the token is expired, revoked, or not set up), so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Reconnect Drive, then upload the contract again.",
+  drive_quota: "Google Drive is out of space or hit a limit, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Free space in Drive, then upload the contract again.",
+  drive_timeout: "Google Drive timed out, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Wait a moment, then upload the contract again.",
+  drive_permission: "Google Drive refused access to the Contracts folder, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Check that the Drive account can write to that folder, then upload the contract again.",
+  drive_folder: "This creator has no Drive folder yet, so this contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Set the creator's Drive folder, then upload the contract again.",
+  drive: "Google Drive did not store this file, so the contract was not saved. This file is over 1 MB, and the portal cannot keep it unless Drive accepts the copy. Check the Drive connection, then upload the contract again.",
+  kept_token: "This contract is saved on the portal. Google Drive refused the login (the token is expired, revoked, or not set up), so there is no Drive link. The creator can open the portal copy after you approve the contract. Reconnect Drive, then upload again only if you also need the file in the Contracts folder.",
+  kept_quota: "This contract is saved on the portal. Google Drive is out of space or hit a limit, so there is no Drive link. The creator can open the portal copy after you approve the contract. Free space in Drive, then upload again if you also need the file in the Contracts folder.",
+  kept_timeout: "This contract is saved on the portal. Google Drive timed out, so there is no Drive link. The creator can open the portal copy after you approve the contract. Try again later if you also need the file in the Contracts folder.",
+  kept_permission: "This contract is saved on the portal. Google Drive refused access to the Contracts folder, so there is no Drive link. The creator can open the portal copy after you approve the contract. Check that the Drive account can write to that folder, then upload again if you also need the Drive copy.",
+  kept_folder: "This contract is saved on the portal. This creator has no Drive folder yet, so there is no Drive link. The creator can open the portal copy after you approve the contract. Set the creator's Drive folder, then upload again if you also need the file in the Contracts folder.",
+  kept_drive: "This contract is saved on the portal. Google Drive did not store a copy, so there is no Drive link. The creator can open the portal copy after you approve the contract. Check the Drive connection, then upload again if you also need the file in the Contracts folder.",
+  save: "The upload failed before the contract could be saved. Nothing was stored. Try the upload again.",
+  stage: "The contract file is saved, but the deal stage did not move. Refresh this page before you upload it again.",
+  forbidden: "You can't upload a contract. Sign in as the owner, then try again.",
+  missing: "That deal was not found, so the contract was not saved. Open the deal again and upload the file there.",
 } as const;
+
+export type ContractDriveKind = "token" | "quota" | "timeout" | "permission" | "folder" | "drive";
+
+const DRIVE_ABORT: Record<ContractDriveKind, string> = {
+  token: CONTRACT_NOTES.drive_token,
+  quota: CONTRACT_NOTES.drive_quota,
+  timeout: CONTRACT_NOTES.drive_timeout,
+  permission: CONTRACT_NOTES.drive_permission,
+  folder: CONTRACT_NOTES.drive_folder,
+  drive: CONTRACT_NOTES.drive,
+};
+
+/** Sentence returned when a file larger than the portal row cap cannot be copied to Drive. */
+export function contractDriveAbortError(kind: ContractDriveKind) {
+  return DRIVE_ABORT[kind];
+}
+
+/** Query code when the portal kept the file and Drive did not. */
+export function contractDriveKeptCode(kind: ContractDriveKind) {
+  return `kept_${kind}` as const;
+}
 
 const SIGN_MATCHES = [
   { code: "boxes", error: "Check both boxes: agree to sign electronically, and confirm you have read and agree." },

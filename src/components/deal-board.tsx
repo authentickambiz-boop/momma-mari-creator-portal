@@ -818,6 +818,7 @@ function ContractSection({
                 {` · ${contract.filename} · ${contractStatusLabel(contract.status)} · ${contract.signingLabel}`}
                 {contract.countersign ? " · Momma Mari will countersign" : ""}
                 {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Drive file</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Portal file</a></> : null}
               </div>
               <div className="private-note">
                 <div className="sec-title">{isOwner ? "Only Kamron sees this" : "Checklist"}</div>
@@ -899,7 +900,8 @@ function ContractSection({
             return (
               <li key={contract.id}>
                 v{contract.version} · {contract.filename} · {contract.signingLabel}
-                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open contract</a></> : null}
+                {contract.driveFileUrl ? <> · <a href={contract.driveFileUrl}>Open in Drive</a></> : null}
+                {contract.portalFile ? <> · <a href={withBasePath(`/api/deals/${deal.id}/contracts/${contract.id}/file`)}>Open contract</a></> : null}
                 {contract.countersign ? <div className="note">Momma Mari will countersign.</div> : null}
                 {signWindow && requested && signable && canSign ? (
                   <div><Link href={`/deals/${deal.id}/sign?contract=${contract.id}`}>Sign this contract</Link></div>

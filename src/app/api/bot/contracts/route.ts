@@ -59,5 +59,6 @@ export async function POST(request: Request) {
     sha256: result.sha256,
     stored: Boolean(bytes && bytes.byteLength > 0),
     workflowStage: result.workflowStage,
+    driveNotice: result.driveNotice,
   }, { status: 201 });
 }
