@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { EarningsPanel } from "@/components/earnings-panel";
 import { PortalFrame } from "@/components/portal-frame";
 import { loadPortal } from "@/lib/current-user";
+import { sweepExpiredDeals } from "@/lib/deal-window";
 import { listDealsForViewer, listInbox, listPaymentsForDeals } from "@/lib/queries";
 import type { CreatorProfile } from "@/lib/types";
 
@@ -31,6 +32,7 @@ export default async function EarningsPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const portal = await loadPortal(params.creator ?? null);
   if (portal.viewer.role === "manager") redirect("/");
+  await sweepExpiredDeals(portal.db);
   const creators = portal.viewed ? [portal.viewed] : portal.creators;
   const panels = await Promise.all(creators.map((creator) => panelFor(portal.db, portal.viewer, creator)));
   return (

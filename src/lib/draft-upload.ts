@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { PortalDb } from "@/db";
 import { draftSafetyFlags } from "@/db/schema";
 import { creatorFilmingBlocked } from "./brand-deposits";
+import { blockCreatorUpload } from "./deal-window";
 import { draftMediaSize, draftPreviewUrl, saveDraftMediaChunk } from "./draft-media";
 import { driveConfigured, forwardChunk, openResumableSession, prepareDriveFolder } from "./drive";
 import {
@@ -86,9 +87,13 @@ export async function startDraftUpload(
   try {
     const deal = await getDealAccessRow(db, dealId);
     if (!deal) return { status: 404, body: { error: "That deal isn't on your list." } };
-    const allowed = assertCanUpload(viewer, deal);
+    const blocked = await blockCreatorUpload(db, deal.id);
+    if (blocked) return { status: blocked.status, body: { error: blocked.error } };
+    const fresh = await getDealAccessRow(db, dealId);
+    if (!fresh) return { status: 404, body: { error: "That deal isn't on your list." } };
+    const allowed = assertCanUpload(viewer, fresh);
     if (!allowed.ok) return { status: allowed.status, body: { error: allowed.error } };
-    const filming = await creatorFilmingBlocked(db, deal.id, viewer.role);
+    const filming = await creatorFilmingBlocked(db, fresh.id, viewer.role);
     if (filming) return { status: filming.status, body: { error: filming.error } };
 
     if (!body || typeof body.filename !== "string" || typeof body.sizeBytes !== "number") {
@@ -204,9 +209,13 @@ export async function receiveDraftChunk(
   if (!viewer) return { status: 401, body: { error: "Sign in required." } };
   const deal = await getDealAccessRow(db, input.dealId);
   if (!deal) return { status: 404, body: { error: "That deal isn't on your list." } };
-  const allowed = assertCanUpload(viewer, deal);
+  const blocked = await blockCreatorUpload(db, deal.id);
+  if (blocked) return { status: blocked.status, body: { error: blocked.error } };
+  const fresh = await getDealAccessRow(db, input.dealId);
+  if (!fresh) return { status: 404, body: { error: "That deal isn't on your list." } };
+  const allowed = assertCanUpload(viewer, fresh);
   if (!allowed.ok) return { status: allowed.status, body: { error: allowed.error } };
-  const filming = await creatorFilmingBlocked(db, deal.id, viewer.role);
+  const filming = await creatorFilmingBlocked(db, fresh.id, viewer.role);
   if (filming) return { status: filming.status, body: { error: filming.error } };
   const draft = await getDraftRow(db, input.draftId);
   if (!draft || draft.dealId !== deal.id) return { status: 404, body: { error: "That upload isn't on this deal." } };

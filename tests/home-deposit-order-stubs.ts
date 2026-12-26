@@ -62,6 +62,7 @@ export async function loadPortal(){ return globalThis.__homeDepositPortal; }
   ]),
   "@/lib/onboarding": overlap("listUnreadNotices", "[]"),
   "@/lib/video-review": asyncFn("listUnreadCreatorNotices", "[]"),
+  "@/lib/deal-window": asyncFn("sweepExpiredDeals", "0"),
   "@/lib/queries": `export async function listDealsForViewer(...args){
   const state = globalThis.__homeDepositOrder;
   state.events.push(state.depositsDone ? "listDeals-after" : "listDeals-before");

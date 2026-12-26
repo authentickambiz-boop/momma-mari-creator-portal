@@ -20,6 +20,7 @@ export type DealGroupInput = {
   status: string;
   workflowStage: string | null;
   visibleToCreator: boolean;
+  deadlineReview?: string | null;
 };
 
 export const DEAL_GROUP_COPY: Record<DealGroupId, { id: DealGroupId; label: string; hint: string }> = {
@@ -104,7 +105,8 @@ export function isInboxNoise(deal: Pick<DealGroupInput, "id" | "status" | "workf
   return deal.status === "pitch" || deal.status === "";
 }
 
-export function dealGroupId(deal: Pick<DealGroupInput, "id" | "status" | "workflowStage" | "visibleToCreator">): DealGroupId {
+export function dealGroupId(deal: Pick<DealGroupInput, "id" | "status" | "workflowStage" | "visibleToCreator" | "deadlineReview">): DealGroupId {
+  if (deal.deadlineReview === "archived") return "archived";
   if (isInboxNoise(deal)) return "archived";
   const stage = deal.workflowStage;
   if (stage && READY.has(stage)) return "ready";

@@ -77,6 +77,11 @@ export type DealSummary = {
   uploadDue: string | null;
   deadlineFlag: "none" | "reminder" | "overdue";
   rushRevision: boolean;
+  deadlineReview: string;
+  postingFlexible: boolean;
+  expiryReason: string | null;
+  proposedPostDate: string | null;
+  proposedFlexible: boolean;
 };
 
 export type StageEventView = {

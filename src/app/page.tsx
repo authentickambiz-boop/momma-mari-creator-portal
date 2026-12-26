@@ -32,6 +32,7 @@ import { countDealInbox } from "@/lib/gmail-bridge";
 import { listPlatformInvites } from "@/lib/platform-invites";
 import { SeasonalGreeting } from "@/components/seasonal-greeting";
 import { promoViewsForDeals } from "@/lib/promo-visuals";
+import { sweepExpiredDeals } from "@/lib/deal-window";
 import { freeDealSlot, type FreeDealSlot } from "@/lib/free-deal-slot";
 
 const TODO_NOTES: Record<string, string> = {
@@ -82,6 +83,7 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
   if (portal.viewer.role === "admin") await ensureOpenDeposits(portal.db);
   else if (portal.viewer.creatorId) await ensureCreatorDeposits(portal.db, portal.viewer.creatorId);
   else if (portal.viewedId && portal.viewedId !== "all") await ensureCreatorDeposits(portal.db, portal.viewedId);
+  await guardPortal("deal windows", 0, () => sweepExpiredDeals(portal.db));
   const [checklist, inviteCode, deals, notices, managerNotices, waiting, payoutsPending, analytics, inboxCount, creatorNotices, quiz, brandOffers, platformInvites, dealReviews] = await gather([
     () => freeHome && creatorId ? guardPortal("welcome checklist", null, () => welcomeChecklist(portal.db, creatorId)) : Promise.resolve(null),
     () => creatorId ? guardPortal("invite code", null, () => ensureInviteCode(portal.db, creatorId)) : Promise.resolve(null),
@@ -101,7 +103,8 @@ async function SignedInHome({ searchParams }: { searchParams: Promise<{ creator?
     () => creatorHome ? guardPortal("platform invites", [], () => listPlatformInvites(portal.db, portal.viewer)) : Promise.resolve([]),
     () => creatorHome && creatorId ? guardPortal("deal reviews", [], () => listCreatorDealReviews(portal.db, creatorId)) : Promise.resolve([]),
   ]);
-  const fallback = deals.find((deal) => deal.id === "vev")?.id ?? deals[0]?.id;
+  const creatorChoices = creatorHome ? deals.filter(creatorBrandDealNeedsAction) : deals;
+  const fallback = creatorChoices.find((deal) => deal.uploadEnabled)?.id ?? creatorChoices[0]?.id ?? deals[0]?.id;
   const [visuals, selected, openTasks] = await gather([
     () => guardPortal("promo images", {}, () => promoViewsForDeals(portal.db, deals)),
     () => fallback ? guardPortal("selected deal", null, () => getDealForViewer(portal.db, portal.viewer, fallback)) : Promise.resolve(null),
