@@ -1854,3 +1854,26 @@ export const portalErrors = sqliteTable("portal_errors", {
   message: text("message").notNull(),
   createdAt: text("created_at").notNull(),
 });
+
+export const emailIntakeMessages = sqliteTable(
+  "email_intake_messages",
+  {
+    id: text("id").primaryKey(),
+    recipientAlias: text("recipient_alias").notNull(),
+    category: text("category").notNull(),
+    sender: text("sender").notNull(),
+    senderEmail: text("sender_email").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    messageId: text("message_id"),
+    dedupeKey: text("dedupe_key").notNull(),
+    receivedAt: text("received_at").notNull(),
+    status: text("status").notNull().default("unread"),
+    replyDraft: text("reply_draft"),
+    approvalId: text("approval_id"),
+    source: text("source").notNull().default("cloudflare-email-worker"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [uniqueIndex("email_intake_dedupe_key").on(table.dedupeKey)],
+);

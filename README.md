@@ -98,6 +98,20 @@ Content-Type: application/json
 
 A missing or wrong token returns `401`. If `BOT_API_TOKEN` is unset, every bot route returns `503`.
 
+### Inbound email intake
+
+`POST /api/webhooks/email-intake` stores a copy of inbound brand or creator mail. It does not send mail, create Gmail drafts, or change deals. Authenticate with `EMAIL_INTAKE_WEBHOOK_SECRET` as `Authorization: Bearer <secret>` or `X-Intake-Secret: <secret>`. If that secret is unset, the route returns `503` and stores nothing. A missing or wrong secret returns `401`. Optional `X-Intake-Timestamp` and `X-Intake-Signature: sha256=<hmac>` are checked when either header is present. The JSON body is `{ sender, recipient, subject, body, timestamp, messageId }`. `brands@mommamari.com` is stored as `brand_inquiry`, `creators@mommamari.com` as `creator_inquiry`, and any other recipient as `general`. A repeat `(messageId, recipient)` returns `200` with `duplicate: true`.
+
+Desktop A (or any bot) reads new rows with the master bot token:
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $BOT_API_TOKEN" \
+  "http://localhost:43123/api/bot/email-intake?since=2026-12-01T00:00:00.000Z"
+```
+
+On the live site the public paths are `https://www.mommamari.com/portal/api/webhooks/email-intake` and `https://www.mommamari.com/portal/api/bot/email-intake`. Those routes stay unused until this change is merged, deployed, and `EMAIL_INTAKE_WEBHOOK_SECRET` is set.
+
 Scoped bot tokens are separate. Kamron creates them on Access, and each one is stored only as a hash. `POST /api/bot/act` accepts the master token or a scoped token. A scoped token can negotiate, review contracts, do outreach, draft replies, or approve deals only at the level granted on that page. Draft-only and act-with-approval wait for Kamron. The other bot routes still require the master token. Managers never receive creator account credentials.
 
 Examples below use the local server. On the live site, change the host to `https://mommamari.com/portal` (the mount path is already in that origin; do not add `/portal` twice).
@@ -653,6 +667,7 @@ Do this in Webflow. Nothing in this repo publishes the site.
    | `ADMIN_EMAILS` | `Kamron@mommamari.com` | no |
    | `ADMIN_DISPLAY_NAME` | `Kamron` | no |
    | `BOT_API_TOKEN` | long random string | yes |
+   | `EMAIL_INTAKE_WEBHOOK_SECRET` | shared secret for inbound email intake | yes |
    | `GOOGLE_CLIENT_ID` | from the OAuth client | no |
    | `GOOGLE_CLIENT_SECRET` | from the OAuth client | yes |
    | `TOKEN_ENCRYPTION_KEY` | 64 hex characters | yes |
