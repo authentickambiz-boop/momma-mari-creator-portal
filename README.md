@@ -549,7 +549,7 @@ Google's resumable URL is not called from the browser, because Drive does not al
 
 If `POST /api/deals/:dealId/uploads` or `PUT /api/deals/:dealId/uploads/:draftId` fails, the JSON `error` names the cause (Drive authorization, Drive folder, storage, or database) and a reference id. The same reference is stored for `GET /api/bot/errors?ref=`.
 
-When a draft finishes (`status` becomes `new` and the Drive ids are saved), the portal can POST `draft.uploaded` to `PORTAL_UPLOAD_WEBHOOK_URL`. Set `PORTAL_UPLOAD_WEBHOOK_SECRET` to send `Authorization: Bearer <secret>`. Leave the URL unset to skip. A timeout, network error, or non-2xx reply is logged and the creator still gets the successful upload response. `POST /api/bot/upload-webhook` with the bot token sends a test event to the same URL.
+When a draft finishes (`status` becomes `new` and the Drive ids are saved), the portal can POST `draft_uploaded` to `DRAFT_UPLOAD_WEBHOOK_URL`. The JSON body includes `uploadedAt`, `creatorId`, `creatorName`, `dealId`, `brandName`, `dueDate` when the deal has a draft due date, `draftId`, `version`, `fileName`, and `portalUrl`. Set `DRAFT_UPLOAD_WEBHOOK_SECRET` to send `Authorization: Bearer <secret>` and `X-Webhook-Secret: <secret>`. Leave the URL unset to skip. The POST uses a 5 second timeout and does not block the upload response. A timeout, network error, or non-2xx reply is logged and the creator still gets the successful upload response. `POST /api/bot/upload-webhook` with the bot token sends a test event to the same URL.
 
 ## Google sign-in
 
@@ -673,8 +673,8 @@ Do this in Webflow. Nothing in this repo publishes the site.
    | `TOKEN_ENCRYPTION_KEY` | 64 hex characters | yes |
    | `GOOGLE_DRIVE_REFRESH_TOKEN` or `GOOGLE_SERVICE_ACCOUNT_JSON` | one of the Drive options | yes |
    | `GOOGLE_DRIVE_ROOT_FOLDER_ID` | optional fallback folder | no |
-   | `PORTAL_UPLOAD_WEBHOOK_URL` | optional HTTPS URL for `draft.uploaded` | no |
-   | `PORTAL_UPLOAD_WEBHOOK_SECRET` | optional Bearer secret for that webhook | yes |
+   | `DRAFT_UPLOAD_WEBHOOK_URL` | optional HTTPS URL for `draft_uploaded` | no |
+   | `DRAFT_UPLOAD_WEBHOOK_SECRET` | optional Bearer secret for that webhook | yes |
 
    Do not set `AUTH_DEV_LOGIN` on Webflow Cloud. Practice buttons must not exist on the public site.
 
