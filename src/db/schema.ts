@@ -1445,6 +1445,28 @@ export const pricingWaitlist = sqliteTable("pricing_waitlist", {
   createdAt: text("created_at").notNull(),
 });
 
+export const clippingSignupRequests = sqliteTable("clipping_signup_requests", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  role: text("role").notNull(),
+  links: text("links"),
+  mainPlatform: text("main_platform"),
+  games: text("games"),
+  planInterest: text("plan_interest"),
+  streamsPerWeek: text("streams_per_week"),
+  streamLength: text("stream_length"),
+  creatorNote: text("creator_note"),
+  leaveOut: text("leave_out"),
+  rightsConfirmed: integer("rights_confirmed", { mode: "boolean" }).notNull(),
+  notes: text("notes"),
+  status: text("status").notNull(),
+  accountCreated: integer("account_created", { mode: "boolean" }).notNull(),
+  paymentTaken: integer("payment_taken", { mode: "boolean" }).notNull(),
+  ip: text("ip").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
 export const brandPipelineCards = sqliteTable("brand_pipeline_cards", {
   id: text("id").primaryKey(),
   sourceKey: text("source_key").notNull().unique(),
