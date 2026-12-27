@@ -85,6 +85,8 @@ describe("streamer clipping signup", { concurrency: 1 }, () => {
     assert.match(page, /Not decided/);
     assert.match(page, /Neither is the live price/);
     assert.match(page, /not live yet/);
+    assert.match(page, /className="note alert" role="alert"/);
+    assert.equal(page.indexOf('role="alert"') < page.indexOf("Plans and proposed prices"), true);
     assert.match(form, /value="streamer"/);
     assert.match(form, /value="creator"/);
     assert.match(form, /value="both"/);

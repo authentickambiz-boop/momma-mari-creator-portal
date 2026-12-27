@@ -30,6 +30,7 @@ export default async function ClippingPage({ searchParams }: { searchParams: Pro
       title="Stream to Shorts"
       lede="Your streams, clipped in your style. Send a request to join as a streamer, a content creator, or both. A request is not an account."
     >
+      {note ? <p className="note alert" role="alert">{note}</p> : null}
       <div className="callout" role="status">
         <b>The clipping service is not live yet.</b>
         <p>This page saves a request for Kamron to review. No account is created, nothing is charged, and nothing is emailed. Every listed package price is a proposal.</p>
@@ -78,7 +79,6 @@ export default async function ClippingPage({ searchParams }: { searchParams: Pro
       </ul>
       <p className="sec-title">Request to join</p>
       <p>Tell us who you are and how you want to work with Momma Mari. You can ask to join as a streamer for the clipping service, as a content creator, or both.</p>
-      {note ? <p className="note" role="alert">{note}</p> : null}
       <ClippingSignupForm />
     </PublicShell>
   );
