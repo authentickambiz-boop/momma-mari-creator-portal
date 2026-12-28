@@ -1897,6 +1897,7 @@ export const homelabJobs = sqliteTable("homelab_jobs", {
   message: text("message"),
   outputKey: text("output_key"),
   outputSha256: text("output_sha256"),
+  sizeBytes: integer("size_bytes"),
   scoreReportJson: text("score_report_json"),
   styleUpdateJson: text("style_update_json"),
   error: text("error"),
@@ -1927,5 +1928,16 @@ export const homelabStyleProfiles = sqliteTable("homelab_style_profiles", {
   creatorId: text("creator_id").primaryKey(),
   profileJson: text("profile_json").notNull().default("{}"),
   updatedAt: text("updated_at").notNull(),
+});
+
+export const homelabWorkers = sqliteTable("homelab_workers", {
+  workerId: text("worker_id").primaryKey(),
+  lastSeenAt: text("last_seen_at").notNull(),
+  backpressure: integer("backpressure", { mode: "boolean" }).notNull().default(false),
+  backpressureReason: text("backpressure_reason"),
+  acceptTypesJson: text("accept_types_json"),
+  claim: integer("claim", { mode: "boolean" }).notNull().default(true),
+  maxJobs: integer("max_jobs"),
+  hostMetricsJson: text("host_metrics_json"),
 });
 

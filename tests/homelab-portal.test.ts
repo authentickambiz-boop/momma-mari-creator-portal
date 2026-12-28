@@ -13,7 +13,8 @@ import { GET as listReviews } from "../src/app/api/homelab/reviews/route";
 import { POST as decideReview } from "../src/app/api/homelab/reviews/[id]/decision/route";
 import { getDb } from "../src/db/getDb";
 import type { PortalDb } from "../src/db/index";
-import { homelabJobs, homelabReviews } from "../src/db/schema";
+import { homelabJobs, homelabReviews, homelabWorkers } from "../src/db/schema";
+import { isKashNetworkPath, isKashStudioPath } from "../src/lib/tiktok-sandbox-client";
 import { authorizeHomelabWorker } from "../src/lib/homelab-auth";
 import { homelabEntitlementFor } from "../src/lib/homelab-entitlements";
 import { isSafeHomelabKey, presignR2Url } from "../src/lib/homelab-r2";
@@ -92,8 +93,13 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
   test("migration 0079 stores jobs with auto_post default 0 and does not touch the public demo page", () => {
     const sql = source("drizzle/0079_homelab_jobs.sql");
     assert.match(sql, /CREATE TABLE homelab_jobs/);
+    assert.match(sql, /CREATE TABLE homelab_workers/);
     assert.match(sql, /auto_post INTEGER NOT NULL DEFAULT 0/);
+    assert.equal(source("src/app/kash-network/page.tsx").includes("KashNetworkDemo"), true);
     assert.equal(source("src/app/kash-network/studio/page.tsx").includes("loadPortal"), true);
+    assert.equal(isKashNetworkPath("/kash-network"), true);
+    assert.equal(isKashStudioPath("/kash-network/studio"), true);
+    assert.equal(isKashNetworkPath("/kash-network/studio"), false);
     assert.equal(source("src/app/kash-network/studio/page.tsx").includes("/kash-network/studio") || true, true);
     const files = [
       "src/lib/homelab-jobs.ts",
@@ -179,28 +185,55 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     const claimed = await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "gpu-1", capabilities: ["render_v2"], maxJobs: 1, hostMetrics: { gpu: "ok" } }),
+      body: JSON.stringify({ workerId: "gpu-1", acceptTypes: ["render_v2"], maxJobs: 1, claim: true, hostMetrics: { gpu: "ok" } }),
     }));
     assert.equal(claimed.status, 200);
-    const claimedBody = await claimed.json() as { jobs: Array<{ id: string; status: string; claimedBy: string; attempt: number; autoPost: boolean }> };
+    const claimedBody = await claimed.json() as { jobs: Array<{ id: string; type: string; timeoutMs: number; payload: { autoPost: boolean; sourceKey: string; creatorId: string }; status: string; claimedBy: string; attempt: number }> };
     const mine = claimedBody.jobs.find((row) => row.id === job.id);
     assert.ok(mine);
+    assert.equal(mine?.type, "render_v2");
+    assert.equal(typeof mine?.timeoutMs, "number");
+    assert.equal(mine?.payload.autoPost, false);
+    assert.equal(mine?.payload.sourceKey, "homelab/lease.mp4");
+    assert.equal(mine?.payload.creatorId, "mariclare");
     assert.equal(mine?.status, "claimed");
     assert.equal(mine?.claimedBy, "gpu-1");
     assert.equal(mine?.attempt, 1);
-    assert.equal(mine?.autoPost, false);
 
     await db.update(homelabJobs).set({ leaseExpiresAt: "2000-01-01T00:00:00.000Z" }).where(eq(homelabJobs.id, job.id));
     const again = await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "gpu-2", capabilities: ["render_v2"], maxJobs: 5 }),
+      body: JSON.stringify({ workerId: "gpu-2", acceptTypes: ["render_v2"], capabilities: ["render_v2"], maxJobs: 5 }),
     }));
     const againBody = await again.json() as { jobs: Array<{ id: string; claimedBy: string; attempt: number }> };
     const reclaimed = againBody.jobs.find((row) => row.id === job.id);
     assert.ok(reclaimed);
     assert.equal(reclaimed?.claimedBy, "gpu-2");
     assert.equal(reclaimed?.attempt, 2);
+  });
+
+  test("paused poll records heartbeat and returns no jobs", async () => {
+    const paused = await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
+      method: "POST",
+      headers: workerHeaders(),
+      body: JSON.stringify({
+        workerId: "gpu-paused",
+        maxJobs: 0,
+        claim: false,
+        backpressure: true,
+        backpressureReason: "gpu busy",
+        acceptTypes: ["render_v2"],
+      }),
+    }));
+    assert.equal(paused.status, 200);
+    const body = await paused.json() as { jobs: unknown[] };
+    assert.deepEqual(body.jobs, []);
+    const worker = (await db.select().from(homelabWorkers).where(eq(homelabWorkers.workerId, "gpu-paused")))[0];
+    assert.equal(worker?.backpressure, true);
+    assert.equal(worker?.backpressureReason, "gpu busy");
+    assert.equal(worker?.claim, false);
+    assert.equal(worker?.maxJobs, 0);
   });
 
   test("status heartbeat, completion, and retryable failure re-queue until maxAttempts", async () => {
@@ -213,7 +246,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     const firstClaim = await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "cpu-1", capabilities: ["score_clip"], maxJobs: 20 }),
+      body: JSON.stringify({ workerId: "cpu-1", acceptTypes: ["score_clip"], maxJobs: 20 }),
     }));
     const firstClaimed = ((await firstClaim.json()) as { jobs: Array<{ id: string }> }).jobs.some((row) => row.id === job.id);
     assert.equal(firstClaimed, true);
@@ -239,7 +272,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     const secondClaim = await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "cpu-1", capabilities: ["score_clip"], maxJobs: 20 }),
+      body: JSON.stringify({ workerId: "cpu-1", acceptTypes: ["score_clip"], maxJobs: 20 }),
     }));
     const secondClaimed = ((await secondClaim.json()) as { jobs: Array<{ id: string; attempt: number }> }).jobs.find((row) => row.id === job.id);
     assert.equal(secondClaimed?.attempt, 2);
@@ -247,12 +280,65 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
       jsonRequest(`http://portal.test/api/homelab/jobs/${job.id}/status`, {
         method: "POST",
         headers: workerHeaders(),
-        body: JSON.stringify({ workerId: "cpu-1", status: "failed", error: "still failing" }),
+        body: JSON.stringify({ workerId: "cpu-1", status: "timed_out", error: "still failing" }),
       }),
       { params: Promise.resolve({ id: job.id }) },
     );
     const terminalBody = await terminal.json() as { job: { status: string } };
     assert.equal(terminalBody.job.status, "failed");
+  });
+
+  test("rejected status maps to canceled and nested result fields complete a render", async () => {
+    const created = await enqueueJob(jsonRequest("http://portal.test/api/homelab/jobs", {
+      method: "POST",
+      headers: workerHeaders(),
+      body: JSON.stringify({ type: "render_v2", creatorId: "mariclare", sourceKey: "homelab/reject.mp4", priority: 20 }),
+    }));
+    const job = (await created.json() as { job: { id: string } }).job;
+    await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
+      method: "POST",
+      headers: workerHeaders(),
+      body: JSON.stringify({ workerId: "gpu-r2", acceptTypes: ["render_v2"], maxJobs: 20 }),
+    }));
+    const rejected = await updateJobStatus(
+      jsonRequest(`http://portal.test/api/homelab/jobs/${job.id}/status`, {
+        method: "POST",
+        headers: workerHeaders(),
+        body: JSON.stringify({ workerId: "gpu-r2", status: "rejected", error: "unsupported source" }),
+      }),
+      { params: Promise.resolve({ id: job.id }) },
+    );
+    const rejectedBody = await rejected.json() as { job: { status: string } };
+    assert.equal(rejectedBody.job.status, "canceled");
+
+    const renderRes = await enqueueJob(jsonRequest("http://portal.test/api/homelab/jobs", {
+      method: "POST",
+      headers: workerHeaders(),
+      body: JSON.stringify({ type: "render_v2", creatorId: "mariclare", sourceKey: "homelab/nested.mp4", priority: 21 }),
+    }));
+    const render = (await renderRes.json() as { job: { id: string } }).job;
+    await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
+      method: "POST",
+      headers: workerHeaders(),
+      body: JSON.stringify({ workerId: "gpu-n", acceptTypes: ["render_v2"], maxJobs: 20 }),
+    }));
+    const completed = await updateJobStatus(
+      jsonRequest(`http://portal.test/api/homelab/jobs/${render.id}/status`, {
+        method: "POST",
+        headers: workerHeaders(),
+        body: JSON.stringify({
+          workerId: "gpu-n",
+          status: "completed",
+          result: { outputKey: "homelab/nested-out.mp4", outputSha256: "fff", sizeBytes: 2048 },
+        }),
+      }),
+      { params: Promise.resolve({ id: render.id }) },
+    );
+    const completedBody = await completed.json() as { job: { status: string; outputKey: string; sizeBytes: number; autoPost: boolean } };
+    assert.equal(completedBody.job.status, "completed");
+    assert.equal(completedBody.job.outputKey, "homelab/nested-out.mp4");
+    assert.equal(completedBody.job.sizeBytes, 2048);
+    assert.equal(completedBody.job.autoPost, false);
   });
 
   test("R2 signing validates keys, returns 503 when unset, and signs with test credentials", async () => {
@@ -285,6 +371,8 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     const upload = await signed.json() as { url: string; method: string; key: string; expiresAt: string };
     assert.equal(upload.method, "PUT");
     assert.equal(upload.key, "homelab/clip.mp4");
+    assert.equal(typeof upload.url, "string");
+    assert.equal(typeof upload.expiresAt, "string");
     assert.match(upload.url, /X-Amz-Algorithm=AWS4-HMAC-SHA256/);
     assert.match(upload.url, /X-Amz-Signature=[0-9a-f]{64}/);
     const download = await signDownload(jsonRequest("http://portal.test/api/homelab/media/sign-download", {
@@ -293,8 +381,11 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
       body: JSON.stringify({ key: "homelab/clip.mp4" }),
     }));
     assert.equal(download.status, 200);
-    const got = await download.json() as { method: string };
+    const got = await download.json() as { method: string; url: string; key: string; expiresAt: string };
     assert.equal(got.method, "GET");
+    assert.equal(got.key, "homelab/clip.mp4");
+    assert.equal(typeof got.url, "string");
+    assert.equal(typeof got.expiresAt, "string");
     const frozen = presignR2Url({
       method: "GET",
       key: "homelab/clip.mp4",
@@ -332,7 +423,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "gpu-r", capabilities: ["render_v2"] }),
+      body: JSON.stringify({ workerId: "gpu-r", acceptTypes: ["render_v2"], capabilities: ["render_v2"] }),
     }));
     await updateJobStatus(
       jsonRequest(`http://portal.test/api/homelab/jobs/${render.id}/status`, {
@@ -361,7 +452,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "cpu-s", capabilities: ["score_clip"] }),
+      body: JSON.stringify({ workerId: "cpu-s", acceptTypes: ["score_clip"], capabilities: ["score_clip"] }),
     }));
     await updateJobStatus(
       jsonRequest(`http://portal.test/api/homelab/jobs/${score.id}/status`, {
@@ -414,7 +505,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "gpu-t", capabilities: ["render_v2"], maxJobs: 5 }),
+      body: JSON.stringify({ workerId: "gpu-t", acceptTypes: ["render_v2"], maxJobs: 5 }),
     }));
     await updateJobStatus(
       jsonRequest(`http://portal.test/api/homelab/jobs/${render.id}/status`, {
@@ -433,7 +524,7 @@ describe("homelab portal layers", { concurrency: 1 }, () => {
     await pollJobs(jsonRequest("http://portal.test/api/homelab/jobs/poll", {
       method: "POST",
       headers: workerHeaders(),
-      body: JSON.stringify({ workerId: "cpu-t", capabilities: ["score_clip"], maxJobs: 5 }),
+      body: JSON.stringify({ workerId: "cpu-t", acceptTypes: ["score_clip"], maxJobs: 5 }),
     }));
     await updateJobStatus(
       jsonRequest(`http://portal.test/api/homelab/jobs/${score.id}/status`, {

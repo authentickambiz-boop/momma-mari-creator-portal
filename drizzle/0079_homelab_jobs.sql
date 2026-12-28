@@ -21,6 +21,7 @@ CREATE TABLE homelab_jobs (
   message TEXT,
   output_key TEXT,
   output_sha256 TEXT,
+  size_bytes INTEGER,
   score_report_json TEXT,
   style_update_json TEXT,
   error TEXT,
@@ -59,4 +60,15 @@ CREATE TABLE homelab_style_profiles (
   creator_id TEXT PRIMARY KEY,
   profile_json TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE homelab_workers (
+  worker_id TEXT PRIMARY KEY,
+  last_seen_at TEXT NOT NULL,
+  backpressure INTEGER NOT NULL DEFAULT 0,
+  backpressure_reason TEXT,
+  accept_types_json TEXT,
+  claim INTEGER NOT NULL DEFAULT 1,
+  max_jobs INTEGER,
+  host_metrics_json TEXT
 );

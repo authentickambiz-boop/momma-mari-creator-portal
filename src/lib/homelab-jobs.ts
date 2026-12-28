@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, lte, or } from "drizzle-orm";
 import type { PortalDb } from "@/db";
-import { homelabJobs, homelabReviews, homelabStyleProfiles } from "@/db/schema";
+import { homelabJobs, homelabReviews, homelabStyleProfiles, homelabWorkers } from "@/db/schema";
 import { nowIso, parseJson } from "./format";
 import { isSafeHomelabKey } from "./homelab-r2";
 
@@ -64,6 +64,7 @@ export function publicJob(row: HomelabJobRow) {
     message: row.message,
     outputKey: row.outputKey,
     outputSha256: row.outputSha256,
+    sizeBytes: row.sizeBytes,
     scoreReport: row.scoreReportJson ? parseJson(row.scoreReportJson, null) : null,
     styleUpdate: row.styleUpdateJson ? parseJson(row.styleUpdateJson, null) : null,
     error: row.error,
@@ -153,21 +154,72 @@ export async function reclaimExpiredHomelabLeases(db: PortalDb, now = nowIso()) 
   return expired.length;
 }
 
+function pollAcceptTypes(body: Record<string, unknown>) {
+  const raw = Array.isArray(body.acceptTypes) ? body.acceptTypes : Array.isArray(body.capabilities) ? body.capabilities : [];
+  return raw.filter(isHomelabJobType);
+}
+
+function bridgeJob(row: HomelabJobRow) {
+  const job = publicJob(row);
+  return {
+    id: job.id,
+    type: job.type,
+    payload: {
+      sourceKey: job.sourceKey,
+      sourceUrl: job.sourceUrl,
+      params: job.params,
+      creatorId: job.creatorId,
+      autoPost: false as const,
+    },
+    timeoutMs: homelabLeaseMs(),
+    status: job.status,
+    claimedBy: job.claimedBy,
+    attempt: job.attempt,
+    autoPost: false as const,
+  };
+}
+
+async function recordWorkerHeartbeat(db: PortalDb, body: Record<string, unknown>, workerId: string, now: string) {
+  const acceptTypes = pollAcceptTypes(body);
+  const maxJobs = typeof body.maxJobs === "number" && Number.isFinite(body.maxJobs) ? Math.trunc(body.maxJobs) : null;
+  const claim = body.claim === false ? false : true;
+  const backpressure = body.backpressure === true;
+  const reason = typeof body.backpressureReason === "string" ? body.backpressureReason : null;
+  const hostMetricsJson = isRecord(body.hostMetrics) ? JSON.stringify(body.hostMetrics) : null;
+  const existing = await db.select().from(homelabWorkers).where(eq(homelabWorkers.workerId, workerId));
+  const values = {
+    lastSeenAt: now,
+    backpressure,
+    backpressureReason: reason,
+    acceptTypesJson: JSON.stringify(acceptTypes),
+    claim,
+    maxJobs,
+    hostMetricsJson,
+  };
+  if (existing[0]) {
+    await db.update(homelabWorkers).set(values).where(eq(homelabWorkers.workerId, workerId));
+  } else {
+    await db.insert(homelabWorkers).values({ workerId, ...values });
+  }
+}
+
 export async function pollHomelabJobs(db: PortalDb, body: unknown) {
   if (!isRecord(body) || typeof body.workerId !== "string" || !body.workerId.trim()) {
     return { status: 400, body: { error: "workerId is required." } };
   }
-  if (!Array.isArray(body.capabilities) || body.capabilities.length === 0) {
-    return { status: 400, body: { error: "capabilities must be a non-empty list of job types." } };
+  const workerId = body.workerId.trim();
+  const now = nowIso();
+  await recordWorkerHeartbeat(db, body, workerId, now);
+  const paused = body.claim === false || body.maxJobs === 0 || body.backpressure === true;
+  if (paused) {
+    return { status: 200, body: { jobs: [] } };
   }
-  const capabilities = body.capabilities.filter(isHomelabJobType);
+  const capabilities = pollAcceptTypes(body);
   if (capabilities.length === 0) {
-    return { status: 400, body: { error: "capabilities must include render_v2, score_clip, or style_learn." } };
+    return { status: 400, body: { error: "acceptTypes must include render_v2, score_clip, or style_learn." } };
   }
   const maxJobsRaw = typeof body.maxJobs === "number" ? body.maxJobs : 1;
   const maxJobs = Math.min(MAX_POLL_JOBS, Math.max(1, Math.trunc(maxJobsRaw)));
-  const workerId = body.workerId.trim();
-  const now = nowIso();
   await reclaimExpiredHomelabLeases(db, now);
   const queued = await db.select().from(homelabJobs)
     .where(and(eq(homelabJobs.status, "queued"), inArray(homelabJobs.type, capabilities)))
@@ -189,7 +241,7 @@ export async function pollHomelabJobs(db: PortalDb, body: unknown) {
     }).where(and(eq(homelabJobs.id, row.id), eq(homelabJobs.status, "queued")));
     const updated = (await db.select().from(homelabJobs).where(eq(homelabJobs.id, row.id)))[0];
     if (updated?.status === "claimed" && updated.claimedBy === workerId && updated.attempt === nextAttempt) {
-      claimed.push(publicJob(updated));
+      claimed.push(bridgeJob(updated));
     }
   }
   return { status: 200, body: { jobs: claimed } };
@@ -254,13 +306,29 @@ async function saveStyleProfile(db: PortalDb, creatorId: string, styleUpdate: un
   }
 }
 
+const BRIDGE_STATUS_VALUES = ["running", "completed", "failed", "timed_out", "rejected", "claimed", "canceled"] as const;
+
+function statusPayload(body: Record<string, unknown>) {
+  const result = isRecord(body.result) ? body.result : {};
+  return {
+    outputKey: typeof body.outputKey === "string" ? body.outputKey : typeof result.outputKey === "string" ? result.outputKey : undefined,
+    outputSha256: typeof body.outputSha256 === "string" ? body.outputSha256 : typeof result.outputSha256 === "string" ? result.outputSha256 : undefined,
+    sizeBytes: typeof body.sizeBytes === "number" ? body.sizeBytes : typeof result.sizeBytes === "number" ? result.sizeBytes : undefined,
+    scoreReport: body.scoreReport !== undefined ? body.scoreReport : result.scoreReport,
+    styleUpdate: body.styleUpdate !== undefined ? body.styleUpdate : result.styleUpdate,
+    error: typeof body.error === "string" ? body.error : typeof result.error === "string" ? result.error : undefined,
+  };
+}
+
 export async function updateHomelabJobStatus(db: PortalDb, jobId: string, body: unknown) {
   if (!isRecord(body) || typeof body.workerId !== "string" || !body.workerId.trim()) {
     return { status: 400, body: { error: "workerId is required." } };
   }
-  if (!isHomelabJobState(body.status) || body.status === "queued") {
-    return { status: 400, body: { error: "status must be claimed, running, completed, failed, or canceled." } };
+  if (typeof body.status !== "string" || !(BRIDGE_STATUS_VALUES as readonly string[]).includes(body.status) || body.status === "queued") {
+    return { status: 400, body: { error: "status must be running, completed, failed, timed_out, or rejected." } };
   }
+  const mappedStatus = body.status === "timed_out" ? "failed" : body.status === "rejected" ? "canceled" : body.status;
+  const resultFields = statusPayload(body);
   const rows = await db.select().from(homelabJobs).where(eq(homelabJobs.id, jobId));
   const job = rows[0];
   if (!job) return { status: 404, body: { error: "Job not found." } };
@@ -275,9 +343,9 @@ export async function updateHomelabJobStatus(db: PortalDb, jobId: string, body: 
     ? Math.min(100, Math.max(0, Math.trunc(body.progressPct)))
     : job.progressPct;
   const message = typeof body.message === "string" ? body.message : job.message;
-  if (body.status === "running" || body.status === "claimed") {
+  if (mappedStatus === "running" || mappedStatus === "claimed") {
     await db.update(homelabJobs).set({
-      status: body.status,
+      status: mappedStatus,
       claimedBy: body.workerId.trim(),
       leaseExpiresAt: leaseExpiry(),
       progressPct,
@@ -285,8 +353,8 @@ export async function updateHomelabJobStatus(db: PortalDb, jobId: string, body: 
       autoPost: false,
       updatedAt: now,
     }).where(eq(homelabJobs.id, jobId));
-  } else if (body.status === "completed") {
-    const outputKey = typeof body.outputKey === "string" ? body.outputKey.trim() : job.outputKey;
+  } else if (mappedStatus === "completed") {
+    const outputKey = typeof resultFields.outputKey === "string" ? resultFields.outputKey.trim() : job.outputKey;
     if (job.type === "render_v2" && (!outputKey || !isSafeHomelabKey(outputKey))) {
       return { status: 400, body: { error: "completed render_v2 jobs need a safe outputKey." } };
     }
@@ -295,28 +363,33 @@ export async function updateHomelabJobStatus(db: PortalDb, jobId: string, body: 
       progressPct: progressPct ?? 100,
       message,
       outputKey: outputKey ?? null,
-      outputSha256: typeof body.outputSha256 === "string" ? body.outputSha256 : job.outputSha256,
-      scoreReportJson: body.scoreReport !== undefined ? JSON.stringify(body.scoreReport) : job.scoreReportJson,
-      styleUpdateJson: body.styleUpdate !== undefined ? JSON.stringify(body.styleUpdate) : job.styleUpdateJson,
+      outputSha256: typeof resultFields.outputSha256 === "string" ? resultFields.outputSha256 : job.outputSha256,
+      sizeBytes: typeof resultFields.sizeBytes === "number" ? Math.trunc(resultFields.sizeBytes) : job.sizeBytes,
+      scoreReportJson: resultFields.scoreReport !== undefined ? JSON.stringify(resultFields.scoreReport) : job.scoreReportJson,
+      styleUpdateJson: resultFields.styleUpdate !== undefined ? JSON.stringify(resultFields.styleUpdate) : job.styleUpdateJson,
       error: null,
       leaseExpiresAt: null,
       autoPost: false,
       updatedAt: now,
     }).where(eq(homelabJobs.id, jobId));
-    if (body.styleUpdate !== undefined) await saveStyleProfile(db, job.creatorId, body.styleUpdate);
+    if (resultFields.styleUpdate !== undefined) await saveStyleProfile(db, job.creatorId, resultFields.styleUpdate);
     const completed = (await db.select().from(homelabJobs).where(eq(homelabJobs.id, jobId)))[0]!;
     await maybeOpenReview(db, completed);
-  } else if (body.status === "canceled") {
+  } else if (mappedStatus === "canceled") {
     await db.update(homelabJobs).set({
       status: "canceled",
-      message,
-      error: typeof body.error === "string" ? body.error : job.error,
+      message: body.status === "rejected" ? (message || "Worker rejected the job.") : message,
+      error: typeof resultFields.error === "string" ? resultFields.error : job.error,
       leaseExpiresAt: null,
       autoPost: false,
       updatedAt: now,
     }).where(eq(homelabJobs.id, jobId));
   } else {
-    const error = typeof body.error === "string" ? body.error : "Worker reported a failure.";
+    const error = typeof resultFields.error === "string"
+      ? resultFields.error
+      : body.status === "timed_out"
+        ? "Worker timed out."
+        : "Worker reported a failure.";
     const retry = job.attempt < job.maxAttempts;
     await db.update(homelabJobs).set({
       status: retry ? "queued" : "failed",
@@ -324,11 +397,11 @@ export async function updateHomelabJobStatus(db: PortalDb, jobId: string, body: 
       claimedAt: retry ? null : job.claimedAt,
       leaseExpiresAt: null,
       progressPct,
-      message: retry ? `Retry queued after failure: ${error}` : message,
+      message: retry ? `Retry queued after ${body.status === "timed_out" ? "timeout" : "failure"}: ${error}` : message,
       error,
       autoPost: false,
       updatedAt: now,
-    }).where(eq(homelabJobs.id, jobId));
+    }).where(eq(homelabJobs.id, job.id));
   }
   const updated = (await db.select().from(homelabJobs).where(eq(homelabJobs.id, jobId)))[0]!;
   return { status: 200, body: { job: publicJob(updated) } };

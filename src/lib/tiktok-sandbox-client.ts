@@ -45,7 +45,15 @@ export function allowedTikTokDemoVideo(file: { name: string; type: string; size:
   return `${name} isn't an MP4 or MOV. Choose a demo clip TikTok accepts.`;
 }
 
+export function isKashStudioPath(pathname: string) {
+  return pathname === "/kash-network/studio"
+    || pathname.startsWith("/kash-network/studio/")
+    || pathname === "/portal/kash-network/studio"
+    || pathname.startsWith("/portal/kash-network/studio/");
+}
+
 export function isKashNetworkPath(pathname: string) {
+  if (isKashStudioPath(pathname)) return false;
   return pathname === "/kash-network"
     || pathname.startsWith("/kash-network/")
     || pathname === "/portal/kash-network"
