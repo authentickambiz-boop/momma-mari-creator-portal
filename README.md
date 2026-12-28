@@ -37,6 +37,7 @@ Checked against Webflow Cloud docs on October 17, 2026 ([bring your own app](htt
 - Media kit. A creator types her own followers, average views, and engagement, then shares a page. The page does not show pay or her email. Zernio stats stay off unless `ZERNIO_STATS_ENABLED=true`.
 - Email copies and BoldSign. When an email is approved, and again when the bot marks it sent, the portal saves a PDF. With Drive connected, that file goes in a folder named 04 Emails. Otherwise the portal keeps it, and the approval still succeeds. BoldSign stays off unless `BOLDSIGN_ENABLED=true`. Signing stays on this site at no extra cost while it is off.
 - Members. A creator opens My profile and turns on only the fields she wants on the Members page. The profile stays hidden until she does. Handles, pay, email, and notes stay off unless she checks that field, and pay is never a profile field. She can hide the whole profile in one click. Kamron can hide or reset one field and she is told why.
+- KA$H home-lab studio. Creators review rendered clips at `/kash-network/studio` (`/portal/kash-network/studio` in production). The public TikTok Sandbox demo stays on `/kash-network`. Home-lab jobs always store `autoPost: false`. TikTok handoff uses inbox draft upload (`video.upload`) only.
 
 Server-side rules, covered by `npm test`:
 
