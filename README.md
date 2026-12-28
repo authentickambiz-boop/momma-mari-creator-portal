@@ -6,6 +6,14 @@ The pilot is a Next.js app prepared for [Webflow Cloud](https://developers.webfl
 
 Local address while developing: [http://localhost:43123](http://localhost:43123)
 
+## KA$H Network TikTok Sandbox demo
+
+The public App Review page is `/kash-network`. It does not use Momma Mari portal login. After Webflow Cloud deploy it is served at `https://www.mommamari.com/portal/kash-network` because this app is mounted at `/portal`. `https://www.mommamari.com/kash-network` is the marketing-site root and needs a Webflow redirect or reverse proxy to `/portal/kash-network` if that vanity path should open the demo.
+
+The page runs TikTok Login Kit, Display API profile and public videos, and Content Posting inbox draft upload for scopes `user.info.basic`, `video.list`, and `video.upload` only. It never requests `video.publish` and never posts live.
+
+Set `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, and `TIKTOK_REDIRECT_URI=https://www.mommamari.com/portal/kash-network/api/tiktok/callback` on Webflow Cloud. Optional: `TIKTOK_SESSION_SECRET`. Register that same Redirect URI in the TikTok Developer Portal.
+
 ## Why Next.js
 
 Checked against Webflow Cloud docs on October 17, 2026 ([bring your own app](https://developers.webflow.com/webflow-cloud/bring-your-own-app)):

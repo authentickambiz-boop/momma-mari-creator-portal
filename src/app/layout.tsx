@@ -11,6 +11,7 @@ import { SiteFooter } from "@/components/site-footer";
 import { portalAssetOrigin } from "@/lib/asset-origin";
 import { withBasePath } from "@/lib/format";
 import { loadSeasonalPresentation } from "@/lib/seasonal-theme-request";
+import { isKashNetworkPath } from "@/lib/tiktok-sandbox-client";
 import "./globals.css";
 import "./seasonal-theme.css";
 
@@ -35,7 +36,9 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const headerList = await headers();
-  const fast = headerList.get("x-portal-fast") === "1";
+  const pathname = headerList.get("x-pathname") || headerList.get("next-url") || "";
+  const kashDemo = headerList.get("x-kash-demo") === "1" || isKashNetworkPath(pathname);
+  const fast = headerList.get("x-portal-fast") === "1" || kashDemo;
   const seasonal = fast
     ? { active: null, hidden: null, override: "auto" as const }
     : await loadSeasonalPresentation();
@@ -53,8 +56,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <NavProgress />
         {fast ? null : <SeasonalThemeFrame presentation={{ active: seasonal.active, hidden: seasonal.hidden }} />}
         {children}
-        <AnalyticsHooks />
-        <SiteFooter />
+        {kashDemo ? null : <AnalyticsHooks />}
+        {kashDemo ? null : <SiteFooter />}
         {fast ? null : <CommunityPanel />}
         {fast ? null : <HomeScreen />}
       </body>
