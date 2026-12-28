@@ -12,6 +12,7 @@ export const PORTAL_TABS = [
   { id: "analytics", href: "/analytics", label: "Analytics" },
   { id: "sponsored-posts", href: "/sponsored-posts", label: "Sponsored posts" },
   { id: "connect", href: "/connect", label: "Connect accounts" },
+  { id: "studio", href: "/kash-network/studio", label: "KA$H studio" },
   { id: "calendar", href: "/calendar", label: "Calendar" },
   { id: "kit", href: "/media-kit", label: "Media kit" },
   { id: "approvals", href: "/approvals", label: "Approvals" },
@@ -68,6 +69,7 @@ export function visiblePortalTabs(viewer: Viewer) {
     if (item.id === "pipeline") return viewer.role === "admin";
     if (item.id === "kit") return viewer.role === "creator";
     if (item.id === "sponsored-posts") return viewer.role === "admin" || viewer.role === "creator";
+    if (item.id === "studio") return viewer.role === "admin" || viewer.role === "creator";
     return true;
   });
 }

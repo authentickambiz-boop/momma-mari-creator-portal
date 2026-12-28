@@ -70,6 +70,8 @@ describe("kash network tiktok sandbox", { concurrency: 1 }, () => {
     assert.match(layout, /kashDemo \? null : <SiteFooter \/>/);
     assert.equal(isKashNetworkPath("/kash-network"), true);
     assert.equal(isKashNetworkPath("/portal/kash-network"), true);
+    assert.equal(isKashNetworkPath("/kash-network/studio"), false);
+    assert.equal(isKashNetworkPath("/portal/kash-network/studio"), false);
     assert.equal(isKashNetworkPath("/login"), false);
   });
 

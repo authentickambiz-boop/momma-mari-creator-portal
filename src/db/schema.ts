@@ -1877,3 +1877,67 @@ export const emailIntakeMessages = sqliteTable(
   },
   (table) => [uniqueIndex("email_intake_dedupe_key").on(table.dedupeKey)],
 );
+
+export const homelabJobs = sqliteTable("homelab_jobs", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  status: text("status").notNull(),
+  creatorId: text("creator_id").notNull(),
+  sourceKey: text("source_key").notNull(),
+  sourceUrl: text("source_url"),
+  paramsJson: text("params_json").notNull().default("{}"),
+  autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(false),
+  priority: integer("priority").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  attempt: integer("attempt").notNull().default(0),
+  claimedBy: text("claimed_by"),
+  claimedAt: text("claimed_at"),
+  leaseExpiresAt: text("lease_expires_at"),
+  progressPct: integer("progress_pct"),
+  message: text("message"),
+  outputKey: text("output_key"),
+  outputSha256: text("output_sha256"),
+  sizeBytes: integer("size_bytes"),
+  scoreReportJson: text("score_report_json"),
+  styleUpdateJson: text("style_update_json"),
+  error: text("error"),
+  hostMetricsJson: text("host_metrics_json"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const homelabReviews = sqliteTable("homelab_reviews", {
+  id: text("id").primaryKey(),
+  creatorId: text("creator_id").notNull(),
+  renderJobId: text("render_job_id").notNull(),
+  scoreJobId: text("score_job_id").notNull(),
+  sourceKey: text("source_key").notNull(),
+  outputKey: text("output_key").notNull(),
+  scoreReportJson: text("score_report_json"),
+  status: text("status").notNull().default("pending"),
+  decision: text("decision"),
+  notes: text("notes"),
+  rating: integer("rating"),
+  tiktokPublishId: text("tiktok_publish_id"),
+  autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const homelabStyleProfiles = sqliteTable("homelab_style_profiles", {
+  creatorId: text("creator_id").primaryKey(),
+  profileJson: text("profile_json").notNull().default("{}"),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const homelabWorkers = sqliteTable("homelab_workers", {
+  workerId: text("worker_id").primaryKey(),
+  lastSeenAt: text("last_seen_at").notNull(),
+  backpressure: integer("backpressure", { mode: "boolean" }).notNull().default(false),
+  backpressureReason: text("backpressure_reason"),
+  acceptTypesJson: text("accept_types_json"),
+  claim: integer("claim", { mode: "boolean" }).notNull().default(true),
+  maxJobs: integer("max_jobs"),
+  hostMetricsJson: text("host_metrics_json"),
+});
+

@@ -443,6 +443,18 @@ export const PAGE_GUIDES: { [K in PortalTab]: PageGuide } = {
       "Save. You stay signed in.",
     ],
   },
+  studio: {
+    id: "studio",
+    who: "Creators and the owner. Managers do not review home-lab clips.",
+    purpose: "Review rendered and scored clips, then approve, request changes, or send a TikTok inbox draft.",
+    principle: "autoPost stays false. TikTok handoff uses video.upload inbox drafts only. Nothing posts live from this page.",
+    steps: [
+      "Read the plan and entitlement note before you decide on a clip.",
+      "Check the job queue for renders, scores, and style learning.",
+      "Open a review card and read the score breakdown.",
+      "Approve, request changes, or send the clip to TikTok drafts. Each decision queues style learning.",
+    ],
+  },
   billing: {
     id: "billing",
     who: "Creators, from the account menu. This is your plan only.",

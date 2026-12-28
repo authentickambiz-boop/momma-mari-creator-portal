@@ -8,7 +8,7 @@ export const AI_TIER_CAPS = { Basic: 150, Plus: 1000, Pro: 2500 } as const;
 export type AiTier = keyof typeof AI_TIER_CAPS;
 export type CreatorPlan = "Core" | "Full Access";
 
-const MENU_TAB_IDS = new Set(["profile", "referrals", "support", "settings", "billing"]);
+const MENU_TAB_IDS = new Set(["profile", "referrals", "support", "settings", "billing", "studio"]);
 
 export function isMenuTab(id: string) {
   return MENU_TAB_IDS.has(id);
