@@ -14,6 +14,7 @@ export const PUBLIC_SITEMAP_PATHS = [
   "/inquire",
   "/gift-guide",
   "/apply",
+  "/clipping",
   "/roster",
   "/about",
   "/contact",

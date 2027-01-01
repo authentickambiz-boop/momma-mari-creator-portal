@@ -14,6 +14,8 @@ export const PUBLIC_MARKETING_PATHS = [
   "/gift-guide",
   "/apply",
   "/apply/thanks",
+  "/clipping",
+  "/clipping/thanks",
   "/signup",
   "/curriculum",
   "/about",

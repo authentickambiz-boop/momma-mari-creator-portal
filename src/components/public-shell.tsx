@@ -19,6 +19,7 @@ export function PublicShell({ title, lede, children, showFoot = true }: { title:
           <Link href="/login" prefetch>Creator login</Link>
           <Link className="nav-apply" href="/apply" prefetch>Apply Now</Link>
           <Link href="/services" prefetch>Services</Link>
+          <Link href="/clipping" prefetch>Clipping</Link>
           <Link href="/packages" prefetch>Packages</Link>
           <Link href="/pricing">Plans</Link>
           <Link href={MEET_HREF}>{MEET_LABEL}</Link>

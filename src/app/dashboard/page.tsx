@@ -14,6 +14,7 @@ import { fulfillmentStatusLabel, listFulfillmentOrders } from "@/lib/fulfillment
 import { paymentsEnabled } from "@/lib/payments";
 import { MEMBER_ONE_TIME_PERCENT_OFF, memberServiceIncluded } from "@/lib/payments-config";
 import { applyReviewNote, listCreatorApplications, type CreatorApplicationView } from "@/lib/creator-apply";
+import { clippingPlanLabel, clippingRoleLabel, clippingStatusLabel, listClippingSignupRequests, type ClippingSignupView } from "@/lib/clipping-signup";
 import { listBrandReports } from "@/lib/brand-report";
 import { listDueBrandRecaps, queueBrandRecapDrafts } from "@/lib/brand-recap";
 import { listCommissionCampaignsForOwner } from "@/lib/commission-campaigns";
@@ -64,6 +65,32 @@ function ApplicationsCard({ applications, note }: { applications: CreatorApplica
               </form>
             </div>
           ) : application.invitedAt ? <p className="note">She can sign in with this email. Nothing was emailed.</p> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ClippingRequestsCard({ requests }: { requests: ClippingSignupView[] }) {
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <div className="sec-title">Clipping signup requests</div>
+      <p className="note">Streamer clipping requests wait here for review. A request does not create an account, take payment, or send email. Proposal prices stay proposals. The $5 a day and $5 an hour options are not decided.</p>
+      {requests.length === 0 ? <p className="note empty">No clipping requests yet.</p> : null}
+      {requests.map((request) => (
+        <div key={request.id} className="card" style={{ marginTop: 10 }}>
+          <p><b>{request.name}</b> · {clippingRoleLabel(request.role)} · {clippingStatusLabel(request.status)}</p>
+          <p>{request.email}</p>
+          {request.links ? <p>Links: {request.links}</p> : null}
+          {request.mainPlatform ? <p>Platform: {request.mainPlatform}</p> : null}
+          {request.games ? <p>Games or content: {request.games}</p> : null}
+          {request.planInterest ? <p>Plan interest: {clippingPlanLabel(request.planInterest)}</p> : null}
+          {request.streamsPerWeek ? <p>Streams a week: {request.streamsPerWeek}</p> : null}
+          {request.streamLength ? <p>Typical stream length: {request.streamLength}</p> : null}
+          {request.creatorNote ? <p>{request.creatorNote}</p> : null}
+          {request.leaveOut ? <p>Leave out: {request.leaveOut}</p> : null}
+          {request.notes ? <p>Notes: {request.notes}</p> : null}
+          <p className="note">Account created: {request.accountCreated ? "yes" : "no"}. Payment taken: {request.paymentTaken ? "yes" : "no"}.</p>
         </div>
       ))}
     </div>
@@ -219,6 +246,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const paymentsOn = paymentsEnabled();
   const dash = await ownerDashboard(portal.db, portal.viewer);
   const applications = await listCreatorApplications(portal.db, portal.viewer);
+  const clippingRequests = await listClippingSignupRequests(portal.db, portal.viewer);
   const commissionBoard = await listCommissionCampaignsForOwner(portal.db, portal.viewer);
   const commissionCard = (
     <div className="card" style={{ marginTop: 14 }}>
@@ -258,6 +286,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         {signedNote ? <p className="private-note" role="alert">{signedNote}</p> : null}
         {offerNote ? <p className="note">{offerNote}</p> : null}
         <ApplicationsCard applications={applications} note={applyNote} />
+        <ClippingRequestsCard requests={clippingRequests} />
         {depositCard}
         {commissionCard}
         {giftGuideCard}
@@ -287,6 +316,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       {signedNote ? <p className="private-note" role="alert">{signedNote}</p> : null}
       {offerNote ? <p className="note">{offerNote}</p> : null}
       <ApplicationsCard applications={applications} note={applyNote} />
+      <ClippingRequestsCard requests={clippingRequests} />
       {depositCard}
       {commissionCard}
       {giftGuideCard}
