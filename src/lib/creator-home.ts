@@ -131,7 +131,9 @@ export function creatorBrandDealNeedsAction(deal: {
   uploadEnabled?: boolean;
   workflowStage: string | null;
   status?: string | null;
+  deadlineReview?: string | null;
 }) {
+  if (deal.deadlineReview === "pending" || deal.deadlineReview === "archived") return false;
   if (!deal.visibleToCreator) return false;
   if (deal.status === "paid" || deal.workflowStage === "paid") return false;
   const stage = deal.workflowStage;

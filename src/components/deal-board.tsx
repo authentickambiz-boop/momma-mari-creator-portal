@@ -21,8 +21,10 @@ import { PromoVisual } from "./promo-visual";
 import { Chips, MaybeTbd } from "./portal-frame";
 import { DealContractSign } from "./deal-contract-sign";
 import { DealDeposit } from "./deal-deposit";
+import { DealWindowActions } from "./deal-window-actions";
 import { DraftVideo } from "./draft-video";
 import { UploadBox } from "./upload-box";
+import { expiryReasonLabel } from "@/lib/deal-window";
 import type { PromoView } from "@/lib/promo-visuals";
 import type { DealDetail, DealSummary } from "@/lib/types";
 
@@ -217,6 +219,18 @@ function DealDetailView({
       <p className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</p>
       <Chips chips={deal.chips} />
       {deal.isSeed ? <p className="note">Seed data from the Oct 17, 2026 mockup.</p> : null}
+      {deal.postingFlexible ? <p className="note" data-open-posting>Open posting. There is no hard deadline, and she can upload on her own time.</p> : null}
+      {deal.deadlineReview === "pending" ? <p className="note" data-window-hold>{expiryReasonLabel(deal.expiryReason)}. This deal is off her list until you set a new date, turn on open posting, or archive it.</p> : null}
+      {deal.deadlineReview === "archived" ? <p className="note" data-deal-archived>Archived. The creator cannot see this deal.</p> : null}
+      {isOwner ? (
+        <DealWindowActions
+          dealId={deal.id}
+          creatorId={creatorId}
+          proposedPostDate={deal.proposedPostDate}
+          back="deal"
+          showReopen={deal.deadlineReview === "pending" || deal.deadlineReview === "archived"}
+        />
+      ) : null}
       {current ? (
         <>
           <div className="sec-title" style={{ marginTop: 14 }}>Where this deal is</div>

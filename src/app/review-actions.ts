@@ -5,6 +5,8 @@ import { getDb } from "@/db/getDb";
 import { currentViewer } from "@/lib/current-user";
 import { dollarsToCents } from "@/lib/deal-rules";
 import { dealNoticeCode } from "@/lib/deal-notice-notes";
+import { archiveOfferReview } from "@/lib/creator-deal-review";
+import { archiveDeal, reopenDealFlexible, reopenDealWithDate } from "@/lib/deal-window";
 import { askCreatorToConfirmRate, confirmAgreedRate, dealFlagQuery, editDealReview, publishDealReview, rejectDealReview, saveBrandReplyDraft } from "@/lib/deal-review";
 
 function back(dealId: string, error?: string) {
@@ -104,6 +106,78 @@ export async function confirmRateAction(formData: FormData) {
   const creator = String(formData.get("creator") ?? "");
   if (!result.ok) redirect(dealFlagQuery({ dealId, creator, rateError: dealNoticeCode(result.error) }));
   redirect(dealFlagQuery({ dealId, creator, rate: "confirmed" }));
+}
+
+function windowBack(formData: FormData, dealId: string, saved: string | null, error?: string) {
+  const stay = String(formData.get("back") ?? "");
+  if (stay === "dashboard") {
+    return error ? `/dashboard?offers=1` : "/dashboard?offers=archived";
+  }
+  if (stay === "deal") {
+    const creator = String(formData.get("creator") ?? "");
+    if (error) return dealFlagQuery({ dealId, creator, datesError: dealNoticeCode(error) });
+    return dealFlagQuery({ dealId, creator, dates: saved });
+  }
+  if (error) return back(dealId, error);
+  const query = new URLSearchParams();
+  if (saved) query.set("saved", saved);
+  if (dealId) query.set("deal", dealId);
+  const suffix = query.toString();
+  return suffix ? `/review?${suffix}` : "/review";
+}
+
+export async function reopenDealDateAction(formData: FormData) {
+  const viewer = await currentViewer();
+  if (!viewer) redirect("/login");
+  const dealId = String(formData.get("dealId") ?? "");
+  const db = await getDb();
+  const result = await reopenDealWithDate(db, {
+    dealId,
+    actorEmail: viewer.email,
+    actorRole: viewer.role,
+    postDate: String(formData.get("postDate") ?? ""),
+  });
+  if (!result.ok) redirect(windowBack(formData, dealId, null, result.error));
+  redirect(windowBack(formData, dealId, "reopened"));
+}
+
+export async function reopenDealFlexibleAction(formData: FormData) {
+  const viewer = await currentViewer();
+  if (!viewer) redirect("/login");
+  const dealId = String(formData.get("dealId") ?? "");
+  const db = await getDb();
+  const result = await reopenDealFlexible(db, { dealId, actorEmail: viewer.email, actorRole: viewer.role });
+  if (!result.ok) redirect(windowBack(formData, dealId, null, result.error));
+  redirect(windowBack(formData, dealId, "flexible"));
+}
+
+export async function archiveDealAction(formData: FormData) {
+  const viewer = await currentViewer();
+  if (!viewer) redirect("/login");
+  const dealId = String(formData.get("dealId") ?? "");
+  const db = await getDb();
+  const result = await archiveDeal(db, { dealId, actorRole: viewer.role });
+  if (!result.ok) redirect(windowBack(formData, dealId, null, result.error));
+  redirect(windowBack(formData, dealId, "archived"));
+}
+
+export async function archiveOfferReviewAction(formData: FormData) {
+  const viewer = await currentViewer();
+  if (!viewer) redirect("/login");
+  const db = await getDb();
+  const before = String(formData.get("createdBefore") ?? "").trim();
+  const result = await archiveOfferReview(db, {
+    id: String(formData.get("offerId") ?? ""),
+    actorRole: viewer.role,
+    creatorId: String(formData.get("creatorId") ?? "").trim() || null,
+    createdBefore: before || null,
+  });
+  const dealId = String(formData.get("dealId") ?? "");
+  if (result.status >= 400) {
+    const error = "error" in result.body ? result.body.error : "That offer card is not on the list.";
+    redirect(windowBack(formData, dealId, null, error));
+  }
+  redirect(windowBack(formData, dealId, "offers"));
 }
 
 export async function ownerDealFlagsAction(formData: FormData) {

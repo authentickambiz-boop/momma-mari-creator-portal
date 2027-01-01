@@ -5,6 +5,7 @@ import { DEAL_STATUSES, DRAFT_STATUSES, type DealStatus, type DraftStatus } from
 import { AGENCY_COMMISSION_PERCENT, CREATOR_PAYOUT_PERCENT, feeAndPayout, normalizeEmail, nowIso, safeEqual } from "./format";
 import { createApprovalEmail, listSendableApprovals, markApprovalSent } from "./approvals";
 import { isFakeCalendarDay } from "./deadlines";
+import { archiveDeal, botWantsReopen, dealNeedsAdminReopen, refreshDealWindow, routeBotReopen, windowFilter } from "./deal-window";
 import { setDealStage } from "./deal-stage";
 import { isPaymentStatus } from "./fulfillment";
 import { findCreatorByEmail, findCreatorById } from "./queries";
@@ -70,7 +71,35 @@ export async function updateDeal(db: PortalDb, dealId: string, body: unknown) {
   if (!isRecord(body)) return { status: 400, body: { error: "Expected a JSON object." } };
   const existing = await db.select().from(deals).where(eq(deals.id, dealId));
   if (!existing[0]) return { status: 404, body: { error: "Deal not found." } };
+  if (body.archive === true) {
+    const archived = await archiveDeal(db, { dealId, actorRole: "bot" });
+    if (!archived.ok) return { status: archived.status, body: { error: archived.error } };
+    return {
+      status: 200,
+      body: {
+        id: dealId,
+        archived: true,
+        visibleToCreator: false,
+        uploadEnabled: false,
+        deadlineReview: "archived",
+        routedToAdminReview: false,
+      },
+    };
+  }
+  if (await dealNeedsAdminReopen(db, dealId) && botWantsReopen(body)) {
+    return routeBotReopen(db, dealId, body);
+  }
+  for (const field of ["postDate", "draftDue"] as const) {
+    const value = body[field];
+    if (typeof value === "string" && isFakeCalendarDay(value.trim())) {
+      return { status: 400, body: { error: `${field} must be a real day like 2026-11-20.` } };
+    }
+  }
   const patch: Partial<typeof deals.$inferInsert> = { updatedAt: nowIso() };
+  if (typeof body.postDate === "string") patch.postDate = body.postDate.trim() || null;
+  if (typeof body.draftDue === "string") patch.draftDue = body.draftDue.trim() || null;
+  if (typeof body.postingFlexible === "boolean") patch.postingFlexible = body.postingFlexible;
+  if (body.flexible === true) patch.postingFlexible = true;
   if (body.status !== undefined) {
     if (typeof body.status !== "string" || !DEAL_STATUSES.includes(body.status as DealStatus)) {
       return { status: 400, body: { error: `status must be one of ${DEAL_STATUSES.join(", ")}.` } };
@@ -106,6 +135,7 @@ export async function updateDeal(db: PortalDb, dealId: string, body: unknown) {
   }
 
   await db.update(deals).set(patch).where(eq(deals.id, dealId));
+  const window = await refreshDealWindow(db, dealId);
   const updated = await db.select().from(deals).where(eq(deals.id, dealId));
   return {
     status: 200,
@@ -113,13 +143,36 @@ export async function updateDeal(db: PortalDb, dealId: string, body: unknown) {
       id: dealId,
       status: updated[0]?.status,
       visibleToCreator: updated[0]?.visibleToCreator,
+      uploadEnabled: updated[0]?.uploadEnabled ?? false,
       workflowStage: updated[0]?.workflowStage,
+      deadlineReview: updated[0]?.deadlineReview ?? "clear",
+      expiryReason: updated[0]?.expiryReason ?? null,
+      routedToAdminReview: window.held,
     },
   };
 }
 
 export async function upsertDeal(db: PortalDb, body: unknown) {
-  if (!isRecord(body) || typeof body.id !== "string" || typeof body.brand !== "string") {
+  if (!isRecord(body) || typeof body.id !== "string" || !body.id.trim()) {
+    return { status: 400, body: { error: "id and brand are required." } };
+  }
+  if (body.archive === true) {
+    const archived = await archiveDeal(db, { dealId: body.id, actorRole: "bot" });
+    if (!archived.ok) return { status: archived.status, body: { error: archived.error } };
+    return {
+      status: 200,
+      body: {
+        id: body.id,
+        created: false,
+        archived: true,
+        visibleToCreator: false,
+        uploadEnabled: false,
+        deadlineReview: "archived",
+        routedToAdminReview: false,
+      },
+    };
+  }
+  if (typeof body.brand !== "string") {
     return { status: 400, body: { error: "id and brand are required." } };
   }
   const creator = typeof body.creatorEmail === "string"
@@ -197,6 +250,8 @@ export async function upsertDeal(db: PortalDb, body: unknown) {
   if (Array.isArray(body.chips)) optional.chipsJson = JSON.stringify(body.chips);
   if (typeof body.visibleToCreator === "boolean") optional.visibleToCreator = body.visibleToCreator;
   if (typeof body.uploadEnabled === "boolean") optional.uploadEnabled = body.uploadEnabled;
+  if (typeof body.postingFlexible === "boolean") optional.postingFlexible = body.postingFlexible;
+  if (body.flexible === true) optional.postingFlexible = true;
   if (typeof body.needsCreator === "boolean") optional.needsCreator = body.needsCreator;
   if (typeof body.stage === "number") optional.stage = body.stage;
   if (typeof body.workflowStage === "string" && !isDealStage(body.workflowStage)) {
@@ -210,6 +265,9 @@ export async function upsertDeal(db: PortalDb, body: unknown) {
     : typeof body.stage === "string"
       ? body.stage
       : null;
+  if (existing[0] && await dealNeedsAdminReopen(db, body.id) && botWantsReopen(body)) {
+    return routeBotReopen(db, body.id, body);
+  }
   if (existing[0]) {
     await db.update(deals).set({ ...base, ...optional }).where(eq(deals.id, body.id));
     if (explicitStage) {
@@ -222,7 +280,7 @@ export async function upsertDeal(db: PortalDb, body: unknown) {
       if (!moved.ok) return { status: moved.status, body: { error: moved.error } };
       await reapplyExplicitDealFlags(db, body.id, optional);
     }
-    return { status: 200, body: { id: body.id, created: false } };
+    return finishDealWrite(db, body.id, 200, false, null);
   }
   const maxSort = await db.select({ sortOrder: deals.sortOrder }).from(deals).orderBy(asc(deals.sortOrder));
   const sortOrder = (maxSort.at(-1)?.sortOrder ?? 0) + 1;
@@ -257,14 +315,29 @@ export async function upsertDeal(db: PortalDb, body: unknown) {
   else if (typeof optional.visibleToCreator === "boolean") {
     await db.update(deals).set({ visibleToCreator: optional.visibleToCreator }).where(eq(deals.id, body.id));
   }
-  const created = await db.select().from(deals).where(eq(deals.id, body.id));
+  return finishDealWrite(db, body.id, 201, true, moved.workflowStage);
+}
+
+async function finishDealWrite(
+  db: PortalDb,
+  dealId: string,
+  status: number,
+  created: boolean,
+  workflowStage: string | null,
+) {
+  const window = await refreshDealWindow(db, dealId);
+  const saved = await db.select().from(deals).where(eq(deals.id, dealId));
   return {
-    status: 201,
+    status,
     body: {
-      id: body.id,
-      created: true,
-      visibleToCreator: created[0]?.visibleToCreator ?? false,
-      workflowStage: created[0]?.workflowStage ?? moved.workflowStage,
+      id: dealId,
+      created,
+      visibleToCreator: saved[0]?.visibleToCreator ?? false,
+      uploadEnabled: saved[0]?.uploadEnabled ?? false,
+      workflowStage: saved[0]?.workflowStage ?? workflowStage,
+      deadlineReview: saved[0]?.deadlineReview ?? "clear",
+      expiryReason: saved[0]?.expiryReason ?? null,
+      routedToAdminReview: window.held,
     },
   };
 }
@@ -542,16 +615,24 @@ export async function syncDeals(db: PortalDb, body: unknown) {
 }
 
 /** Bot read-back. Rates, floors, and staff notes stay off this payload. */
-export async function listBotDeals(db: PortalDb, creatorKey: string | null) {
+export async function listBotDeals(db: PortalDb, creatorKey: string | null, window: string | null = null) {
   const creator = await creatorByKey(db, creatorKey);
   if (!creatorKey?.trim()) return { status: 400, body: { error: "creator is required." } };
   if (!creator) return { status: 404, body: { error: "Creator not found." } };
+  const filter = windowFilter(window);
+  if (!filter) return { status: 400, body: { error: "window must be active, expired, review, archived, or all." } };
   const rows = await db.select().from(deals).where(eq(deals.creatorId, creator.id)).orderBy(asc(deals.sortOrder));
+  const dealsForBot = rows.filter((row) => {
+    if (filter === "all") return true;
+    if (filter === "active") return row.deadlineReview === "clear";
+    if (filter === "archived") return row.deadlineReview === "archived";
+    return row.deadlineReview === "pending";
+  });
   return {
     status: 200,
     body: {
       creatorId: creator.id,
-      deals: rows.map((row) => ({
+      deals: dealsForBot.map((row) => ({
         id: row.id,
         creatorId: row.creatorId,
         brand: row.brand,
@@ -559,10 +640,18 @@ export async function listBotDeals(db: PortalDb, creatorKey: string | null) {
         status: row.status,
         workflowStage: row.workflowStage,
         visibleToCreator: row.visibleToCreator,
+        uploadEnabled: row.uploadEnabled,
         needsCreator: row.needsCreator,
         nextStep: row.nextStep,
         postDate: row.postDate,
         draftDue: row.draftDue,
+        deadlineReview: row.deadlineReview,
+        postingFlexible: row.postingFlexible,
+        expiryReason: row.expiryReason,
+        expiredAt: row.expiredAt,
+        proposedPostDate: row.proposedPostDate,
+        proposedFlexible: row.proposedFlexible,
+        archivedAt: row.archivedAt,
         updatedAt: row.updatedAt,
       })),
     },

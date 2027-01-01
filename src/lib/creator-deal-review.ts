@@ -129,7 +129,7 @@ function toReview(row: typeof creatorOfferReviews.$inferSelect): CreatorDealRevi
 
 export async function listCreatorDealReviews(db: PortalDb, creatorId: string) {
   const rows = await db.select().from(creatorOfferReviews).where(eq(creatorOfferReviews.creatorId, creatorId)).orderBy(asc(creatorOfferReviews.createdAt));
-  return rows.map(toReview);
+  return rows.filter((row) => !row.archivedAt).map(toReview);
 }
 
 /** Bot read of the cards on a creator's home. Rates and staff notes are not on these rows. */
@@ -138,7 +138,8 @@ export async function listBotOfferReviews(db: PortalDb, creatorKey: string | nul
   if (!key) return { status: 400, body: { error: "creator is required." } };
   const creator = key.includes("@") ? await findCreatorByEmail(db, key) : await findCreatorById(db, key);
   if (!creator) return { status: 404, body: { error: "Creator not found." } };
-  const reviews = await listCreatorDealReviews(db, creator.id);
+  const rows = await db.select().from(creatorOfferReviews).where(eq(creatorOfferReviews.creatorId, creator.id)).orderBy(asc(creatorOfferReviews.createdAt));
+  const reviews = rows.map((row) => ({ ...toReview(row), archived: Boolean(row.archivedAt), createdAt: row.createdAt }));
   return {
     status: 200,
     body: {
@@ -153,6 +154,8 @@ export async function listBotOfferReviews(db: PortalDb, creatorKey: string | nul
         decision: offer.decision,
         counterNote: offer.counterNote,
         decidedAt: offer.decidedAt,
+        archived: offer.archived,
+        createdAt: offer.createdAt,
         status: offerReviewStatus(offer.decision),
         choices: reviewChoices(offer.reviewMode, offer.decision),
         answerLabel: dealReviewLabel(offer.decision),
@@ -170,7 +173,9 @@ export async function listOwnerDealReviews(db: PortalDb, viewer: Viewer) {
   const names = new Map(people.map((person) => [person.id, person.name]));
   return {
     ok: true as const,
-    reviews: rows.map((row) => ({ ...toReview(row), creatorName: names.get(row.creatorId) ?? "Creator" })),
+    reviews: rows
+      .filter((row) => !row.archivedAt)
+      .map((row) => ({ ...toReview(row), creatorName: names.get(row.creatorId) ?? "Creator", createdAt: row.createdAt })),
   };
 }
 
@@ -187,7 +192,7 @@ export async function decideCreatorDealReview(
   }
   const rows = await db.select().from(creatorOfferReviews).where(eq(creatorOfferReviews.id, input.offerId));
   const offer = rows[0];
-  if (!offer) return { ok: false, status: 404, error: "That offer is not on your list." };
+  if (!offer || offer.archivedAt) return { ok: false, status: 404, error: "That offer is not on your list." };
   if (offer.creatorId !== input.creatorId) {
     return { ok: false, status: 403, error: "You can only answer your own offers." };
   }
@@ -283,10 +288,63 @@ function textField(body: Record<string, unknown>, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Hide one card, or every waiting card created before a day, without deleting the row. */
+export async function archiveOfferReview(
+  db: PortalDb,
+  input: { id?: string | null; actorRole: string; creatorId?: string | null; createdBefore?: string | null },
+) {
+  if (input.actorRole !== "admin" && input.actorRole !== "bot") {
+    return { status: 403, body: { error: "Only Kamron can archive an offer card." } };
+  }
+  const timestamp = nowIso();
+  if (input.createdBefore != null) {
+    const before = input.createdBefore.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(before)) {
+      return { status: 400, body: { error: "Use a date like 2026-12-01." } };
+    }
+    const rows = await db.select().from(creatorOfferReviews);
+    const matches = rows.filter((row) => {
+      if (row.archivedAt) return false;
+      if (offerReviewStatus(row.decision) !== "waiting") return false;
+      if (input.creatorId && row.creatorId !== input.creatorId) return false;
+      return row.createdAt.slice(0, 10) < before;
+    });
+    for (const row of matches) {
+      await db.update(creatorOfferReviews).set({ archivedAt: timestamp }).where(eq(creatorOfferReviews.id, row.id));
+    }
+    return { status: 200, body: { archived: matches.length, createdBefore: before } };
+  }
+  const id = input.id?.trim() ?? "";
+  if (!id) return { status: 400, body: { error: "id is required." } };
+  const rows = await db.select().from(creatorOfferReviews).where(eq(creatorOfferReviews.id, id));
+  const offer = rows[0];
+  if (!offer) return { status: 404, body: { error: "That offer card is not on the list." } };
+  if (!offer.archivedAt) {
+    await db.update(creatorOfferReviews).set({ archivedAt: timestamp }).where(eq(creatorOfferReviews.id, id));
+  }
+  return { status: 200, body: { id, archived: true, creatorId: offer.creatorId, brand: offer.brand } };
+}
+
 /** Upserts an offer card. A row the creator already answered is left as it is. */
 export async function upsertOfferReview(db: PortalDb, body: unknown) {
   if (!isRecord(body) || typeof body.id !== "string" || !body.id.trim()) {
     return { status: 400, body: { error: "id is required." } };
+  }
+  if (body.archive === true || typeof body.archiveWaitingBefore === "string") {
+    const creator = typeof body.creatorEmail === "string"
+      ? await findCreatorByEmail(db, body.creatorEmail)
+      : typeof body.creatorId === "string"
+        ? await findCreatorById(db, body.creatorId)
+        : null;
+    if ((typeof body.creatorEmail === "string" || typeof body.creatorId === "string") && !creator && typeof body.archiveWaitingBefore === "string") {
+      return { status: 404, body: { error: "Creator not found." } };
+    }
+    return archiveOfferReview(db, {
+      id: body.id,
+      actorRole: "bot",
+      creatorId: creator?.id ?? (typeof body.creatorId === "string" ? body.creatorId : null),
+      createdBefore: typeof body.archiveWaitingBefore === "string" ? body.archiveWaitingBefore : null,
+    });
   }
   const creator = typeof body.creatorEmail === "string"
     ? await findCreatorByEmail(db, body.creatorEmail)

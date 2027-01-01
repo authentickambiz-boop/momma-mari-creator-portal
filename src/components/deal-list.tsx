@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { PromoVisual } from "@/components/promo-visual";
 import { dealGroupId, dealMatchesQuery, groupDeals, type DealGroupId } from "@/lib/deal-groups";
+import { expiryReasonLabel } from "@/lib/deal-window-label";
 import { lastUpdatedLabel, shortDate } from "@/lib/format";
 import { stageShortLabel } from "@/lib/stages";
 import type { DealSummary } from "@/lib/types";
@@ -146,6 +147,9 @@ export function DealList({
                         </div>
                       ) : null}
                       {deal.postDate ? <div className="note">Brand post date {shortDate(deal.postDate) || deal.postDate}</div> : null}
+                      {deal.deadlineReview === "pending" ? <div className="note">With Kamron · {expiryReasonLabel(deal.expiryReason)}</div> : null}
+                      {deal.deadlineReview === "archived" ? <div className="note">Archived</div> : null}
+                      {deal.postingFlexible ? <div className="note">Open posting</div> : null}
                       {deal.rushRevision ? <div className="callout">Rush revision</div> : null}
                       <div className="note" data-live-updated>{lastUpdatedLabel(deal.updatedAt)}</div>
                       {deal.nextStep ? <div className="next">→ {deal.nextStep}</div> : null}
