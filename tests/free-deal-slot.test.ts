@@ -536,7 +536,8 @@ describe("free creator one-deal slot", { concurrency: 1 }, () => {
     assert.match(source("src/components/deal-board.tsx"), /dealSlotReason/);
     assert.match(source("src/components/creator-deal-review.tsx"), /acceptLocked/);
     assert.match(source("src/app/free-actions.ts"), /commissionRequestSlotBlock/);
-    assert.match(source("src/lib/commission-access.ts"), /row\.status !== "cancelled"/);
+    assert.match(source("src/lib/commission-access.ts"), /if \(row\.status === "cancelled"\) return false/);
+    assert.match(source("src/lib/commission-access.ts"), /countsTowardFreeCommissionLimit/);
     assert.match(source("src/lib/free-deal-slot.ts"), /export async function freeDealSlot/);
   });
 });
