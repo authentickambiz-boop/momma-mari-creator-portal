@@ -136,7 +136,7 @@ describe("creator to-dos and offer reviews", { concurrency: 1 }, () => {
     assert.equal(temu?.reviewMode, "info");
     assert.equal(mari.some((offer) => offer.id === "review-abby-only"), false);
     assert.equal((await listCreatorDealReviews(db, "abby")).some((offer) => offer.brand === "Momcozy"), false);
-    assert.deepEqual(reviewChoices(mom?.reviewMode ?? null, null), ["counter"]);
+    assert.deepEqual(reviewChoices(mom?.reviewMode ?? null, null), ["counter", "question"]);
     assert.deepEqual(reviewChoices("info", null), []);
     assert.equal(reviewChoices(null, null).includes("accept"), true);
 
@@ -156,7 +156,7 @@ describe("creator to-dos and offer reviews", { concurrency: 1 }, () => {
     const momCard = cards.reviews.find((offer) => offer.id === "review-momcozy");
     const temuCard = cards.reviews.find((offer) => offer.id === "review-temu");
     assert.equal(momCard?.brand, "Momcozy");
-    assert.deepEqual(momCard?.choices, ["counter"]);
+    assert.deepEqual(momCard?.choices, ["counter", "question"]);
     assert.equal(momCard?.answerLabel, "Waiting for her answer");
     assert.equal(temuCard?.reviewMode, "info");
     assert.deepEqual(temuCard?.choices, []);

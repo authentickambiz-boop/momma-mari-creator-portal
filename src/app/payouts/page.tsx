@@ -135,7 +135,7 @@ export default async function PayoutsPage({ searchParams }: { searchParams: Prom
       {ledger.ok ? ledger.weeks.map((week) => (
         <section key={week.weekOf} className="card" style={{ marginTop: 14 }}>
           <div className="sec-title">Week of {week.weekOf}</div>
-          <p className="note">Creators {formatMoney(week.creatorCents)} · Agency {formatMoney(week.agencyCents)}</p>
+          <p className="note">{owner ? `Creators ${formatMoney(week.creatorCents)} · Agency ${formatMoney(week.agencyCents)}` : `Your payout ${formatMoney(week.creatorCents)}`}</p>
           <LedgerTable lines={week.lines} owner={owner} />
         </section>
       )) : null}
@@ -153,7 +153,7 @@ function LedgerTable({ lines, owner }: { lines: { id: string; creatorName: strin
   return (
     <table>
       <thead>
-        <tr><th>Creator</th><th>Brand</th><th>Gross</th><th>Fees</th><th>Expenses</th><th>Creator 80%</th><th>Agency 20%</th><th>Brand paid</th><th>Funds</th><th>Creator paid</th></tr>
+        <tr><th>Creator</th><th>Brand</th><th>Gross</th><th>Fees</th><th>Expenses</th><th>Creator 80%</th>{owner ? <th>Agency 20%</th> : null}<th>Brand paid</th><th>Funds</th><th>Creator paid</th></tr>
       </thead>
       <tbody>
         {lines.map((line) => (
@@ -164,7 +164,7 @@ function LedgerTable({ lines, owner }: { lines: { id: string; creatorName: strin
             <td>{formatMoney(line.feeCents)}</td>
             <td>{formatMoney(line.expenseCents)}</td>
             <td>{formatMoney(line.creatorCents)}</td>
-            <td>{formatMoney(line.agencyCents)}</td>
+            {owner ? <td>{formatMoney(line.agencyCents)}</td> : null}
             <td>
               {line.brandPaidOn ?? "Waiting"}
               {owner && !line.brandPaidOn ? (

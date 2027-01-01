@@ -73,9 +73,8 @@ export function resolveViewedCreator(viewer: Viewer, requested: string | null, c
     if (allowed.includes(requested)) return requested;
     return allowed[0] ?? ("all" as const);
   }
-  if (requested === "all") return "all" as const;
-  if (requested && creatorIds.includes(requested)) return requested;
-  if (creatorIds.includes("mariclare")) return "mariclare";
+  if (requested === "all" || !requested) return "all" as const;
+  if (creatorIds.includes(requested)) return requested;
   return creatorIds[0] ?? "all";
 }
 

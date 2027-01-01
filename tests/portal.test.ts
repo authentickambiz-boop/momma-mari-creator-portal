@@ -196,7 +196,7 @@ test("allowlist accepts the admin and seeded creators, and rejects everyone else
 test("0004 fills in the Abby and AuthenticKam profiles without inventing splits", async () => {
   const kam = await findCreatorById(db, "authentickam");
   assert.ok(kam);
-  assert.equal(kam?.email, "authentickambiz@gmail.com");
+  assert.equal(kam?.email, "authentickam@gmail.com");
   assert.equal(kam?.handles, "@authentickam");
   assert.equal(kam?.kidsAges, "5");
   assert.equal(kam?.monthlyGoalCents, 500000);

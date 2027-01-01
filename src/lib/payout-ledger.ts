@@ -124,6 +124,7 @@ export async function listPayoutLedger(db: PortalDb, viewer: Viewer): Promise<{ 
   const cleared = await receivedDepositIds(db, visible.map((row) => row.dealId).filter((id): id is string => Boolean(id)));
   const lines = visible
     .map((row) => toLine(row, names, Boolean(row.brandPaidOn) || (row.dealId != null && cleared.has(row.dealId))))
+    .map((line) => viewer.role === "creator" ? { ...line, agencyCents: 0 } : line)
     .sort((left, right) => (right.payoutOn ?? right.brandPaidOn ?? "").localeCompare(left.payoutOn ?? left.brandPaidOn ?? ""));
   const waiting = lines.filter((line) => !line.payoutOn);
   const grouped = new Map<string, PayoutLine[]>();
